@@ -1,0 +1,138 @@
+// Alles, was der Rechenkern auf Englisch benennt, hier auf Deutsch. Die Namen
+// der Währung bleiben, wie sie im Spiel stehen, damit man sie dort findet.
+import type { EngineMarkovResult, EnginePolicyEdge, EnginePolicyNode } from '../kern/src/lib/engineTypes.ts';
+import { changesBetween } from '../kern/src/lib/policyPath.ts';
+import { START_OVER } from '../kern/src/lib/stateWords.ts';
+
+export interface Handgriff {
+  readonly orb: string;
+  readonly omen: readonly string[];
+  /** Was man im Spiel damit macht, in einem Satz. */
+  readonly wie: string;
+  readonly neuAnfangen?: true;
+}
+
+const STAERKE: Record<string, string> = { Greater: 'Greater ', Perfect: 'Perfect ' };
+
+const GRUNDLAGE: Record<string, { orb: string; omen?: string; wie: string }> = {
+  Transmute: { orb: 'Orb of Transmutation', wie: 'Macht das weiße Item magisch und gibt ihm einen Mod.' },
+  Augment: { orb: 'Orb of Augmentation', wie: 'Gibt dem magischen Item den zweiten Mod.' },
+  Regal: { orb: 'Regal Orb', wie: 'Macht das magische Item selten und gibt einen Mod dazu.' },
+  Exalt: { orb: 'Exalted Orb', omen: 'Exaltation', wie: 'Setzt einen zufälligen Mod auf einen freien Platz.' },
+  Annul: { orb: 'Orb of Annulment', omen: 'Annulment', wie: 'Nimmt einen zufälligen Mod herunter.' },
+  Chaos: { orb: 'Chaos Orb', omen: 'Erasure', wie: 'Nimmt einen Mod herunter und setzt einen neuen.' },
+  Desecrate: { orb: 'Abyssal Bone', omen: 'Necromancy', wie: 'Danach am Well of Souls einen von drei Mods aussuchen.' },
+  'Perfect Essence': { orb: 'Perfect Essence', omen: 'Crystallisation', wie: 'Nimmt einen Mod herunter und setzt den festen Mod der Essence.' },
+};
+
+/** „Exalt (Dextral, Greater)“ → Greater Exalted Orb mit Omen of Dextral Exaltation. */
+export function handgriff(roh: string): Handgriff {
+  // Ist die Seite voll, tauscht der Knochen einen Mod aus: „… · replaces a prefix“.
+  const tausch = / · replaces a (prefix|suffix)$/.exec(roh);
+  if (tausch) {
+    const h = handgriff(roh.slice(0, tausch.index));
+    return { ...h, wie: `Ersetzt ein ${tausch[1] === 'prefix' ? 'Präfix' : 'Suffix'}, weil die Seite voll ist. ${h.wie}` };
+  }
+  const aktion = roh;
+  if (aktion === START_OVER) {
+    return { orb: 'Neue Basis nehmen', omen: [], wie: 'Weitermachen wäre teurer, als mit einer weißen Basis neu anzufangen.', neuAnfangen: true };
+  }
+  if (aktion === 'Chaos + Omen of Whittling') {
+    return { orb: 'Chaos Orb', omen: ['Omen of Whittling'], wie: 'Tauscht den Mod mit der niedrigsten Stufe aus.' };
+  }
+  const m = /^(Transmute|Augment|Regal|Exalt|Annul|Chaos|Desecrate|Perfect Essence)(?: \((.+)\))?$/.exec(aktion);
+  if (!m) {
+    if (/Essence/.test(aktion)) return { orb: aktion, omen: [], wie: 'Macht das magische Item selten und setzt den festen Mod der Essence.' };
+    return { orb: aktion.replace(/ · .*/, ''), omen: [], wie: aktion.includes(' · ') ? `Im Rechenkern: ${aktion.split(' · ').slice(1).join(', ')}` : '' };
+  }
+  const grund = GRUNDLAGE[m[1]!]!;
+  let vorne = '';
+  const omen: string[] = [];
+  for (const teil of (m[2] ?? '').split(', ').filter(Boolean)) {
+    if (teil === 'Sinistral' || teil === 'Dextral') omen.push(`Omen of ${teil} ${grund.omen ?? ''}`.trim());
+    else if (teil === 'Ancient') vorne = 'Ancient ';
+    else if (STAERKE[teil]) vorne = STAERKE[teil]!;
+    else omen.push(teil);
+  }
+  return { orb: vorne + grund.orb, omen, wie: grund.wie };
+}
+
+/** Knochen nach Slot, wie sie im Spiel heißen. */
+export function knochen(kategorie: string): string {
+  if (/Amulet|Ring|Belt/.test(kategorie)) return 'Preserved Collarbone';
+  if (/Armour|Boots|Gloves|Helmet|Shield|Buckler|Foci|Targe/.test(kategorie)) return 'Preserved Rib';
+  return 'Preserved Jawbone';
+}
+
+const zahl = (n: number, stellen: number): string => n.toLocaleString('de-DE', { maximumFractionDigits: stellen });
+
+export interface Kurse { readonly chaos?: number; readonly divine?: number }
+
+export function kosten(ex: number, kurse?: Kurse): string {
+  if (!Number.isFinite(ex)) return 'unbekannt';
+  const div = kurse?.divine;
+  if (div && ex >= div) return `${zahl(ex / div, ex / div < 10 ? 1 : 0)} Divine`;
+  return `${ex < 0.1 && ex > 0 ? 'unter 0,1' : zahl(ex, ex < 10 ? 1 : 0)} Exalted`;
+}
+
+export function kostenMitGrenze(m: Pick<EngineMarkovResult, 'expectedCost' | 'bound'>, kurse?: Kurse): string {
+  const vor = m.bound === 'upper' ? 'höchstens ' : m.bound === 'lower' ? 'mindestens ' : '';
+  return vor + kosten(m.expectedCost, kurse);
+}
+
+export function prozent(p: number): string {
+  const x = p * 100;
+  if (x > 99.95) return '100 %';
+  if (x < 0.1) return 'unter 0,1 %';
+  return `${zahl(x, x < 10 ? 1 : 0)} %`;
+}
+
+/** „etwa jedes 5. Mal“, weil sich das leichter vorstellen lässt als 19,7 %. */
+export function haeufig(p: number): string {
+  if (p > 0.995) return 'klappt immer';
+  if (p >= 0.45) return `klappt in ${prozent(p)} der Fälle`;
+  if (p <= 0) return 'bringt dich noch nicht ans Ziel';
+  return `klappt etwa jedes ${zahl(1 / p, 0)}. Mal`;
+}
+
+/** „+#% to Cold Resistance“ → „Cold Resistance“. Die Zahl steht schon an der Stufe. */
+export const kurzname = (text: string): string =>
+  text.replace(/^Adds # to # /, '').replace(/^\+?#%? (?:to |increased )?/, '').replace(/^./, (c) => c.toUpperCase());
+
+const namen = (l: readonly string[]): string => l.map((x) => x.split(' or ').map(kurzname).join(' oder ')).join(' und ');
+
+const seite = (n: number, art: 'Präfix' | 'Suffix'): string => (n === 1 ? `ein ${art}` : `${n} ${art}e`);
+
+/** Was ein Ausgang mit dem Item macht. */
+export function ausgang(von: EnginePolicyNode, nach: EnginePolicyNode | undefined, kante: EnginePolicyEdge): string {
+  if (!nach) return 'Etwas anderes';
+  if (nach.key === von.key) return 'Nichts ändert sich';
+  const w = changesBetween(von, nach, kante);
+  const teile: string[] = [];
+  if (w.gained.length) teile.push(`${namen(w.gained)} ist drauf`);
+  if (w.lost.length) teile.push(`${namen(w.lost)} ist weg`);
+  if (w.blocked.length) teile.push(`${namen(w.blocked)} kommt zu niedrig und blockiert`);
+  const { prefixes: p, suffixes: s } = w.junk;
+  const dazu = [p > 0 ? seite(p, 'Präfix') : '', s > 0 ? seite(s, 'Suffix') : ''].filter(Boolean);
+  const weg = [p < 0 ? seite(-p, 'Präfix') : '', s < 0 ? seite(-s, 'Suffix') : ''].filter(Boolean);
+  if (dazu.length) teile.push(`${dazu.join(' und ')} kommt dazu, das du nicht brauchst`);
+  if (weg.length) teile.push(`${weg.join(' und ')}, das du nicht brauchst, ist weg`);
+  if (nach.isGoal) return teile.length ? `Fertig: ${teile.join(', ')}` : 'Fertig';
+  const satz = teile.join(', ');
+  return satz.charAt(0).toUpperCase() + satz.slice(1) || 'Ein anderer Mod, der nichts ändert';
+}
+
+const GRUENDE: readonly (readonly [RegExp, string])[] = [
+  [/ran out|clock|time|settle/i, 'Dieses Ziel ist zu groß für die kurze Rechnung.'],
+  [/item level|ilvl|can't roll|cannot roll|can’t roll/i, 'Ein gewünschter Mod kann auf diesem Item-Level nicht in dieser Stufe kommen. Wähl eine niedrigere Stufe.'],
+  [/regular essence|magic item first|needs a magic/i, 'Diese Essence geht nur auf ein magisches Item, deins ist schon selten.'],
+  [/fractur/i, 'Ein festgeschriebener (fractured) Mod steht dem Ziel im Weg.'],
+  [/desecrat/i, 'Mit Desecration ist dieses Ziel so nicht erreichbar.'],
+];
+
+export function grund(text: string | undefined): string {
+  if (!text) return 'Für dieses Ziel findet der Rechner keinen Weg.';
+  return GRUENDE.find(([muster]) => muster.test(text))?.[1] ?? 'Für dieses Ziel findet der Rechner keinen Weg.';
+}
+
+export const SELTENHEIT = { normal: 'Weiß', magic: 'Magisch', rare: 'Selten' } as const;

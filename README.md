@@ -1,0 +1,41 @@
+# PoE 2 Crafting
+
+Zeigt zu einem Item aus Path of Exile 2 den günstigsten Crafting-Weg, Schritt für Schritt und auf Deutsch.
+
+**Hier benutzen:** https://hamok84.github.io/poe2-crafting/
+
+## So geht es
+
+1. Im Spiel mit der Maus über das Item fahren und Strg+Alt+C drücken. Das Spiel muss auf Englisch stehen.
+2. Den Text auf der Seite einfügen.
+3. Antippen, welcher Mod noch drauf soll. Mods, die weg dürfen, auf „egal“ stellen.
+4. Die Seite nennt den nächsten Orb samt Omen, die Chance und die Kosten bis zum fertigen Item.
+5. Nach jedem Schritt das Item wieder kopieren und einfügen, oder antippen, was passiert ist.
+
+Die Kosten sind Durchschnittswerte. Mit Pech wird es deutlich teurer. Bei teuren Zielen lohnt sich vorher der Blick in den Handel, die Seite verlinkt die passende Suche.
+
+## Grenzen
+
+- Nur Ausrüstung. Keine Juwelen, Charms, Flasks, Tablets und Uniques.
+- Nur englische Item-Texte.
+- Eingesetzte Runen, die Regeln ändern, werden nicht mitgerechnet.
+- Die Chancen bei Desecration sind geschätzt, das Spiel veröffentlicht sie nicht.
+- Moddaten vom Patch 1.0.0.
+
+## Am eigenen PC, mit automatischem Einlesen
+
+Unter Windows mit Node.js ab Version 22 erscheinen kopierte Items von selbst auf der Seite:
+
+    npm install
+    npm run bauen
+    npm start
+
+Danach http://127.0.0.1:8830/ öffnen. Das Programm liest die Zwischenablage nur, solange Path of Exile 2 im Vordergrund ist, und schickt nichts ans Spiel.
+
+## Herkunft und Lizenz
+
+Der Rechenkern und die Spieldaten im Ordner `kern/` stammen aus [POE2 HTC](https://github.com/Dboire9/POE2_HTC) von Dboire9, Stand `aaad334` vom 22.12.2026. Die Dateien sind unverändert, Oberfläche, Tests, Besucherzählung und Fehlermeldedienst sind weggelassen. Die deutsche Oberfläche in `app/` ist neu, vom 22.12.2026, gebaut mit Claude Code. Die Preise kommen von poe.ninja über POE2 HTC.
+
+Alles steht unter der AGPL-3.0, siehe `LICENSE`.
+
+Dieses Projekt gehört nicht zu Grinding Gear Games und wird von ihnen nicht unterstützt.
