@@ -1,0 +1,49 @@
+// Packt die Windows-Fassung: entpacken, starten, fertig. Node liegt bei.
+//   node werkzeug/windows-paket.mjs   schreibt dist-windows/PoE2-Crafting-Windows.zip
+import { execFileSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ORT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const AUS = join(ORT, 'dist-windows');
+const NAME = `PoE2-Crafting-${Date.now()}`;
+const INHALT = join(AUS, NAME, 'PoE2-Crafting');
+const ZIP = join(AUS, 'PoE2-Crafting-Windows.zip');
+
+execFileSync(process.execPath, [join(ORT, 'node_modules/vite/bin/vite.js'), 'build', '--logLevel', 'warn'], { cwd: ORT, stdio: 'inherit' });
+mkdirSync(INHALT, { recursive: true });
+for (const d of ['server.mjs', 'zwischenablage.ps1', 'LICENSE', 'dist', 'kern/data/patches/1.0.0/prices.json']) {
+  mkdirSync(dirname(join(INHALT, d)), { recursive: true });
+  cpSync(join(ORT, d), join(INHALT, d), { recursive: true });
+}
+cpSync(process.execPath, join(INHALT, 'node.exe'));
+const nodeLizenz = join(dirname(process.execPath), 'LICENSE');
+if (existsSync(nodeLizenz)) cpSync(nodeLizenz, join(INHALT, 'LICENSE-node.txt'));
+else writeFileSync(join(INHALT, 'LICENSE-node.txt'), `node.exe ist Node.js ${process.version}, Lizenz: https://github.com/nodejs/node/blob/${process.version}/LICENSE\r\n`);
+
+writeFileSync(join(INHALT, 'PoE2-Crafting starten.cmd'), [
+  '@echo off', 'title PoE2-Crafting', 'cd /d "%~dp0"', 'set BROWSER_OEFFNEN=1',
+  'echo PoE2-Crafting laeuft. Dieses Fenster offen lassen, Schliessen beendet es.', '"%~dp0node.exe" server.mjs', 'pause', '',
+].join('\r\n'));
+writeFileSync(join(INHALT, 'LIESMICH.txt'), `\ufeff${[
+  'PoE 2 Crafting für Windows', '',
+  '1. Die ZIP-Datei ganz entpacken, nicht aus der ZIP heraus starten.',
+  '2. "PoE2-Crafting starten.cmd" doppelklicken. Die Seite öffnet sich im Browser.',
+  '   Windows kann vor einem unbekannten Herausgeber warnen, weil das Paket nicht signiert ist.',
+  '3. Im Spiel (auf Englisch) mit der Maus über ein Item fahren und Strg+Alt+C drücken.',
+  '   Das Item erscheint von selbst auf der Seite.',
+  '4. Antippen, was noch drauf soll, und dem angezeigten Schritt folgen. Danach das Item wieder kopieren.', '',
+  'Beenden: das schwarze Fenster schließen. Löschen: den Ordner löschen, sonst bleibt nur der',
+  'gespeicherte Stand der Seite im Browser.', '',
+  'Das Programm liest die Zwischenablage nur, solange Path of Exile 2 im Vordergrund ist, und schickt',
+  'nichts ans Spiel. Ins Internet geht es nur, um stündlich die Preisliste von GitHub zu holen.',
+  'Kein Werkzeug von Dritten kann versprechen, dass Grinding Gear Games es duldet.', '',
+  'Rechenkern: POE2 HTC, https://github.com/Dboire9/POE2_HTC',
+  'Quelltext: https://github.com/Hamok84/poe2-crafting',
+  'Lizenz: AGPL-3.0, siehe LICENSE. Node.js liegt unter eigener Lizenz bei.',
+  'Gehört nicht zu Grinding Gear Games.', '',
+].join('\r\n')}`);
+
+execFileSync('C:\\Windows\\System32\\tar.exe', ['-a', '-cf', ZIP, '-C', join(AUS, NAME), 'PoE2-Crafting']);
+console.log(`${ZIP}: ${(statSync(ZIP).size / 1e6).toFixed(0)} MB`);

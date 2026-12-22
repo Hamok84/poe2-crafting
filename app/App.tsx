@@ -241,6 +241,7 @@ function Anleitung({ beispiel }: { beispiel: () => void }) {
         <li><b>Den angezeigten Schritt im Spiel machen</b><span>Du siehst Orb, Omen, Chance und die Kosten bis zum fertigen Item.</span></li>
         <li><b>Item wieder kopieren und einfügen</b><span>Dann kommt der nächste Schritt. Du kannst auch antippen, was passiert ist.</span></li>
       </ol>
+      <p>Unter Windows geht es ohne Einfügen: <a href={`${QUELLTEXT}/releases/latest/download/PoE2-Crafting-Windows.zip`}>Windows-Version herunterladen</a>, entpacken und „PoE2-Crafting starten“ doppelklicken. Kopierte Items erscheinen dann von selbst.</p>
       <p className="leise">Die Kosten sind Durchschnittswerte, mit Pech wird es deutlich teurer. Es geht nur Ausrüstung, keine Juwelen, Charms, Tablets oder Uniques. Eingesetzte Runen werden nicht mitgerechnet.</p>
       <p className="leise">Rechenkern: <a href="https://github.com/Dboire9/POE2_HTC" target="_blank" rel="noreferrer">POE2 HTC</a>, AGPL-3.0. <a href={QUELLTEXT} target="_blank" rel="noreferrer">Quelltext dieser Seite</a>. Gehört nicht zu Grinding Gear Games.</p>
     </section>

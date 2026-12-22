@@ -82,7 +82,6 @@ function ablageStarten() {
   });
   kind.on('exit', () => { ablageBereit = false; setTimeout(ablageStarten, 5_000); });
 }
-ablageStarten();
 setInterval(() => { for (const h of hoerer) h.write(': da\n\n'); }, 25_000).unref();
 
 // ── Auslieferung ─────────────────────────────────────────────────────────────
@@ -125,4 +124,17 @@ createServer(async (req, res) => {
     return;
   }
   await datei(res, pfad === '/' ? 'index.html' : pfad.slice(1)).catch(() => res.writeHead(500).end());
-}).listen(PORT, '127.0.0.1', () => console.log(`PoE-2-Crafting auf http://127.0.0.1:${PORT}`));
+}).on('error', (e) => {
+  if (e.code !== 'EADDRINUSE') throw e;
+  console.log(`Auf Port ${PORT} läuft schon etwas, vermutlich dieses Programm.`);
+  browserOeffnen();
+  setTimeout(() => process.exit(1), 500);
+}).listen(PORT, '127.0.0.1', () => {
+  console.log(`PoE-2-Crafting auf http://127.0.0.1:${PORT}`);
+  ablageStarten();
+  browserOeffnen();
+});
+
+function browserOeffnen() {
+  if (process.env.BROWSER_OEFFNEN) spawn('cmd.exe', ['/c', 'start', '', `http://127.0.0.1:${PORT}/`], { windowsHide: true, stdio: 'ignore' });
+}

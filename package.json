@@ -8,6 +8,7 @@
     "typen": "tsc --noEmit",
     "bauen": "vite build",
     "bauen:oeffentlich": "vite build --mode oeffentlich",
+    "paket:windows": "node werkzeug/windows-paket.mjs",
     "start": "node server.mjs",
     "pruefen": "node werkzeug/pruefen.mjs"
   },

@@ -22,9 +22,11 @@ Die Kosten sind Durchschnittswerte. Mit Pech wird es deutlich teurer. Bei teuren
 - Die Chancen bei Desecration sind geschätzt, das Spiel veröffentlicht sie nicht.
 - Moddaten vom Patch 1.0.0.
 
-## Am eigenen PC, mit automatischem Einlesen
+## Windows-Version, mit automatischem Einlesen
 
-Unter Windows mit Node.js ab Version 22 erscheinen kopierte Items von selbst auf der Seite:
+Kopierte Items erscheinen hier von selbst: [PoE2-Crafting-Windows.zip herunterladen](https://github.com/Hamok84/poe2-crafting/releases/latest/download/PoE2-Crafting-Windows.zip), ganz entpacken und „PoE2-Crafting starten.cmd“ doppelklicken. Das Paket ist nicht signiert, Windows kann davor warnen.
+
+Aus dem Quelltext geht es mit Node.js ab Version 22:
 
     npm install
     npm run bauen
