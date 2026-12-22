@@ -3,6 +3,7 @@ import { loadEngine } from '../kern/src/lib/engine.ts';
 import { runSolve, type SolveRequest, type SolveResult } from '../kern/src/lib/solve.ts';
 
 export type Antwort =
+  | { readonly art: 'bereit' }
   | { readonly art: 'fortschritt'; readonly anteil: number }
   | { readonly art: 'fertig'; readonly ergebnis: SolveResult }
   | { readonly art: 'fehler'; readonly text: string };
@@ -23,3 +24,7 @@ self.onmessage = async (e: MessageEvent<SolveRequest>): Promise<void> => {
     senden({ art: 'fehler', text: fehler instanceof Error ? fehler.message : String(fehler) });
   }
 };
+
+// Die öffentliche Fassung wartet beim Laden auf die Preisadresse. Eine Nachricht, die vorher kommt,
+// ginge verloren, deshalb schickt die Seite ihren Auftrag erst nach diesem Zeichen.
+senden({ art: 'bereit' });

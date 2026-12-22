@@ -139,6 +139,7 @@ export function App() {
     w.onerror = () => fertig({ art: 'fehler', text: 'Die Rechnung ist abgebrochen.' });
     w.onmessage = (e: MessageEvent<Antwort>) => {
       const a = e.data;
+      if (a.art === 'bereit') { w.postMessage(auftrag(eng, i, z, preis, stufe)); return; }
       if (a.art === 'fortschritt') { setLauf({ art: 'rechnet', anteil: a.anteil, stufe }); return; }
       if (a.art === 'fehler') { fertig({ art: 'fehler', text: grund(a.text) }); return; }
       const r = a.ergebnis;
@@ -149,7 +150,6 @@ export function App() {
       fertig({ art: 'ruht' });
       if (stufe === 'kurz' && (m.stoppedEarly || m.withoutBones || m.bound !== 'exact')) rechnen('normal');
     };
-    w.postMessage(auftrag(eng, i, z, preis, stufe));
   }, [eng, preis]);
 
   useEffect(() => {
