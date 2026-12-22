@@ -5,6 +5,7 @@ import { loadGearTrade, type GearTrade } from '../kern/src/lib/gearTrade.ts';
 import { modTextAtTier } from '../kern/src/lib/engineMap.ts';
 import type { EngineMarkovResult, EngineMod, EnginePolicyNode, EngineResult } from '../kern/src/lib/engineTypes.ts';
 import type { Antwort } from './rechner.worker.ts';
+import { Anmerken } from './Anmerken.tsx';
 import {
   alsItem, auftrag, erfuellt, handelsLink, liesItem, modVon, startStufe, waehlbar, zieleAus,
   type GelesenesItem, type Seite, type Stufe, type Ziel,
@@ -54,6 +55,7 @@ export function App() {
   const [ort, setOrt] = useState<readonly string[]>([]);
   const [lauf, setLauf] = useState<Lauf>({ art: 'ruht' });
   const [auswahl, setAuswahl] = useState<Seite | null>(null);
+  const [anhang, setAnhang] = useState<string | null>(null);
   const [verbunden, setVerbunden] = useState<'an' | 'aus' | 'ohne-ablage'>('aus');
   const arbeiter = useRef<Worker | null>(null);
 
@@ -167,17 +169,31 @@ export function App() {
   // Die Zurück-Taste des Geräts schließt die Auswahl.
   const oeffnen = (s: Seite): void => { history.pushState({ auswahl: s }, ''); setAuswahl(s); };
   useEffect(() => {
-    const zurueck = (): void => setAuswahl(null);
+    const zurueck = (): void => { setAuswahl(null); setAnhang(null); };
     addEventListener('popstate', zurueck);
     return () => removeEventListener('popstate', zurueck);
   }, []);
-  const schliessen = (): void => { if ((history.state as { auswahl?: string } | null)?.auswahl) history.back(); else setAuswahl(null); };
+  const schliessen = (): void => { if ((history.state as { auswahl?: string } | null)?.auswahl) history.back(); else { setAuswahl(null); setAnhang(null); } };
 
   if (ladefehler) return <main className="leer"><h1>Die Spieldaten laden nicht</h1><p>Der Server auf dem PC antwortet nicht.</p><button className="haupt" onClick={() => location.reload()}>Neu laden</button></main>;
   if (!eng) return <main className="leer"><p>Lädt …</p></main>;
 
   const basis = priceBasis(eng);
   const kurse = basis.rates;
+
+  // Was eine Anmerkung nachvollziehbar macht: das Item, der Wunsch und was die Seite gerade anzeigt.
+  const anmerken = (): void => {
+    const zeigt = document.querySelector<HTMLElement>('.schritt h1')?.innerText.replace(/\s+/g, ' ');
+    const zahlen = document.querySelector<HTMLElement>('.zahlen')?.innerText.replace(/\s*\n+\s*/g, ' ');
+    setAnhang(!item ? '' : [
+      `Angezeigt: ${[zeigt, zahlen].filter(Boolean).join(' | ')}`,
+      `Gewünscht: ${ziele.map((z) => { const m = modVon(eng, item, z.modId); return m ? `${modTextAtTier(m, z.tier)} (T${z.tier})` : z.modId; }).join(', ') || 'nichts'}`,
+      `Preise: ${basis.asOf ?? 'unbekannt'}, ${basis.league ?? 'Liga unbekannt'}`,
+      '', text.trim(),
+    ].join('\n'));
+    history.pushState({ auswahl: 'anmerken' }, '');
+  };
+  const anmerkblatt = anhang !== null && <Anmerken anhang={anhang} quelltext={QUELLTEXT} schliessen={schliessen} />;
 
   if (!item) {
     return (
@@ -187,6 +203,8 @@ export function App() {
         {meldung && <p className="warnung" role="alert">{meldung}</p>}
         <Einfuegen wert={entwurf} setzen={setEntwurf} annehmen={annehmen} />
         {OEFFENTLICH && <Anleitung beispiel={() => annehmen(BEISPIEL)} />}
+        <button className="klein anmerkknopf" onClick={anmerken}>Fehler oder Wunsch anmerken</button>
+        {anmerkblatt}
       </main>
     );
   }
@@ -214,6 +232,7 @@ export function App() {
             <summary>Anderes Item einfügen</summary>
             <Einfuegen wert={entwurf} setzen={setEntwurf} annehmen={annehmen} />
           </details>
+          <button className="klein anmerkknopf" onClick={anmerken}>Fehler oder Wunsch anmerken</button>
           <p className="fuss">
             {OEFFENTLICH ? 'Alles wird in deinem Browser gerechnet, dein Item wird nirgendwohin geschickt.' : verbunden === 'an' ? 'Verbunden: Kopierte Items erscheinen von selbst.' : verbunden === 'ohne-ablage' ? 'Der PC liest gerade keine kopierten Items mit.' : 'Keine Verbindung zum PC. Einfügen geht trotzdem.'}
             {' '}Preise vom {basis.asOf ? new Date(basis.asOf).toLocaleDateString('de-DE') : 'unbekannten Tag'}, {basis.league ?? 'Liga unbekannt'}. Rechenkern: <a href="https://github.com/Dboire9/POE2_HTC" target="_blank" rel="noreferrer">POE2 HTC</a>, AGPL-3.0.{OEFFENTLICH && <> <a href={QUELLTEXT} target="_blank" rel="noreferrer">Quelltext dieser Seite</a>. Gehört nicht zu Grinding Gear Games.</>}
@@ -224,6 +243,7 @@ export function App() {
         <Auswahl eng={eng} item={item} ziele={ziele} seite={auswahl} schliessen={schliessen}
           waehlen={(m) => { setZiele([...ziele, { modId: m.id, tier: startStufe(m, item.level) }]); schliessen(); }} />
       )}
+      {anmerkblatt}
     </>
   );
 }

@@ -14,6 +14,10 @@ Zeigt zu einem Item aus Path of Exile 2 den günstigsten Crafting-Weg, Schritt f
 
 Die Kosten sind Durchschnittswerte. Mit Pech wird es deutlich teurer. Bei teuren Zielen lohnt sich vorher der Blick in den Handel, die Seite verlinkt die passende Suche.
 
+## Fehler melden und Änderungen vorschlagen
+
+Auf der Seite gibt es den Knopf „Fehler oder Wunsch anmerken“. Er stellt einen Text mit Item und angezeigtem Schritt zusammen, den du teilst, kopierst oder [hier auf GitHub](https://github.com/Hamok84/poe2-crafting/issues) meldest. Die Seite verschickt selbst nichts. Wer den Code ändern möchte, schickt einen Pull Request.
+
 ## Grenzen
 
 - Nur Ausrüstung. Keine Juwelen, Charms, Flasks, Tablets und Uniques.
