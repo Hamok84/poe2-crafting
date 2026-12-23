@@ -29,6 +29,7 @@ const da=(e)=>{if(!e)return 'fehlt';const r=e.getBoundingClientRect();if(!r.widt
 const knopf=(t)=>[...document.querySelectorAll('button')].find((b)=>b.textContent.includes(t)||b.ariaLabel?.includes(t));
 const bis=async(f)=>{for(let i=0;i<300;i++){const x=f();if(x)return x;await new Promise((r)=>setTimeout(r,100))}return null};
 const pause=()=>new Promise((r)=>setTimeout(r,250));
+const gerechnet=async()=>{await new Promise((r)=>setTimeout(r,700));await bis(()=>document.querySelector('.ausgaenge')&&!document.querySelector('progress'));await pause()};
 const quer=()=>document.documentElement.scrollWidth-innerWidth;
 `;
 const seite = (code) => js(`${HILFE}${code}`);
@@ -112,7 +113,15 @@ try {
       return {beide:!!w,sicht,preise,vorher,nachher,an,quer:quer()}`);
     bild(`genau-${b}`);
     pruefe(`Zwei Wege mit Preis, Umstellen ändert den Plan (${wo})`, zwei.beide && zwei.sicht?.every((x) => x === '') && zwei.preise[0] !== zwei.preise[1] && zwei.vorher !== zwei.nachher && zwei.an === 'true' && zwei.quer <= 1, JSON.stringify(zwei));
-    seite("document.querySelectorAll('.wegwahl button')[0].click();await pause();return 'ok'");
+
+    // Nur eine Seite frei halten, danach speichern, leeren und an derselben Stelle weitermachen.
+    const halb = seite(`
+      const k=[...document.querySelectorAll('.freiwahl button')];k[1]?.scrollIntoView({block:'center'});await pause();const sicht=k.map(da);k[1]?.click();
+      await gerechnet();
+      return {knoepfe:k.length,sicht,an:document.querySelector('.freiwahl [aria-pressed=true]')?.textContent,text:document.querySelectorAll('.wegwahl small')[1].textContent,preis:document.querySelectorAll('.wegwahl em')[1].textContent,quer:quer()}`);
+    bild(`frei-${b}`);
+    pruefe(`Nur Präfixe frei halten (${wo})`, halb.knoepfe === 3 && halb.sicht.every((x) => x === '') && halb.an === 'Nur Präfixe' && /1 Präfix/.test(halb.text) && /rund/.test(halb.preis) && halb.quer <= 1, JSON.stringify(halb));
+    seite("document.querySelectorAll('.wegwahl button')[0].click();await gerechnet();return 'ok'");
 
     const um = seite(`
       const k=[...document.querySelectorAll('.karte .drauf[aria-pressed=true]')].find((x)=>x.ariaLabel.includes('Strength'));k.click();await pause();
@@ -135,6 +144,28 @@ try {
       knopf('Alles zurücksetzen').click();await pause();
       return {mods,leer,sicht,wieder}`);
     pruefe(`Zurück, Zurücksetzen und Rückgängig (${wo})`, zurueck.mods === 4 && zurueck.leer && zurueck.sicht === '' && zurueck.wieder === 4, JSON.stringify(zurueck));
+
+    // Speichern, leeren und an derselben Stelle weitermachen.
+    seite("knopf('rückgängig').click();await gerechnet();return 'ok'");
+    const merken = seite(`
+      const titel=()=>document.querySelector('.schritt h1')?.textContent;
+      knopf('Craft speichern').click();await pause();const an=!!document.querySelector('.gesichert');
+      const a=document.querySelector('.ausgaenge button');a.click();await pause();await pause();
+      const vor=titel(),gemerkt=JSON.parse(localStorage.getItem('poe2-crafting.crafts'));
+      knopf('Alles zurücksetzen').click();await pause();
+      const c=document.querySelector('.craft');c?.scrollIntoView({block:'center'});await pause();const sicht=da(c),zeile=c?.innerText;return {an,vor,ort:gemerkt[0].ort.length,schritte:gemerkt[0].ausgaben.length,sicht,zeile,quer:quer()}`);
+    bild(`gespeichert-${b}`);
+    const weiter = seite(`
+      document.querySelector('.craft').click();await pause();
+      await gerechnet();
+      return {titel:document.querySelector('.schritt h1')?.textContent,ort:JSON.parse(localStorage.getItem('poe2-crafting.crafts'))[0].ort.length,mods:document.querySelectorAll('.karte .mods li').length,anzahl:JSON.parse(localStorage.getItem('poe2-crafting.crafts')).length}`);
+    pruefe(`Craft speichern, leeren, beim selben Schritt weitermachen (${wo})`, merken.an && merken.ort === 1 && merken.schritte === 1 && merken.sicht === '' && merken.quer <= 1 && weiter.titel === merken.vor && weiter.ort === 1 && weiter.mods === 4 && weiter.anzahl === 1, JSON.stringify({ merken, weiter }));
+    const loeschen = seite(`
+      const d=[...document.querySelectorAll('details.anderes')].find((x)=>x.textContent.includes('Gespeicherte Crafts'));d.open=true;await pause();
+      const zahl=()=>JSON.parse(localStorage.getItem('poe2-crafting.crafts')).length;
+      d.querySelector('[aria-label$=löschen]').click();await pause();const nach=zahl();knopf('Rückgängig')?.click();await pause();const wieder=zahl();return {nach,wieder,karte:!!document.querySelector('.karte')}`);
+    pruefe(`Gespeicherten Craft löschen, der offene bleibt stehen (${wo})`, loeschen.nach === 0 && loeschen.wieder === 1 && loeschen.karte, JSON.stringify(loeschen));
+    seite("knopf('Alles zurücksetzen').click();localStorage.removeItem('poe2-crafting.crafts');await pause();return 'ok'");
     ab('reload');
     const nachher = seite("await bis(()=>document.querySelector('h1'));await pause();await pause();return {leer:!document.querySelector('.karte')}");
     pruefe(`Nach dem Neuladen bleibt es leer (${wo})`, nachher.leer === true);

@@ -157,14 +157,22 @@ export function freiePlaetze(eng: Engine, item: GelesenesItem, ziele: readonly Z
   return { prefixes: Math.max(0, 3 - je('prefix')), suffixes: Math.max(0, 3 - je('suffix')) };
 }
 
+/** Was am Ende frei bleibt: nichts Bestimmtes (falsch), beide Seiten (wahr) oder nur eine davon. */
+export type Genau = boolean | Seite;
+export const alsGenau = (x: unknown): Genau => (x === true || x === 'prefix' || x === 'suffix' ? x : false);
+
 /** Mods, die bei „genau mein Item“ noch herunter müssen. Ein fester Mod geht nie ab. */
-export const zuViel = (item: GelesenesItem, ziele: readonly Ziel[]): number =>
-  item.mods.filter((m) => !m.fest && !ziele.some((z) => z.modId === m.modId)).length;
+export const zuViel = (item: GelesenesItem, ziele: readonly Ziel[], genau: Genau = true): number =>
+  item.mods.filter((m) => genau !== false && (genau === true || m.seite === genau) && !m.fest && !ziele.some((z) => z.modId === m.modId)).length;
 
 /** `genau`: Am Ende steht nichts drauf, was niemand gewünscht hat. Sonst darf auf freien Plätzen stehen, was will. */
-export function auftrag(eng: Engine, item: GelesenesItem, ziele: readonly Ziel[], basisPreis: number, stufe: Stufe, genau = false): SolveRequest {
+export function auftrag(eng: Engine, item: GelesenesItem, ziele: readonly Ziel[], basisPreis: number, stufe: Stufe, genau: Genau = false): SolveRequest {
   const fest = (s: Seite): number => item.mods.filter((m) => m.fest && m.seite === s && !ziele.some((z) => z.modId === m.modId)).length;
-  const spare = genau ? { prefixes: fest('prefix'), suffixes: fest('suffix') } : freiePlaetze(eng, item, ziele);
+  const frei = freiePlaetze(eng, item, ziele);
+  const spare = {
+    prefixes: genau === true || genau === 'prefix' ? fest('prefix') : frei.prefixes,
+    suffixes: genau === true || genau === 'suffix' ? fest('suffix') : frei.suffixes,
+  };
   const gemeinsam = { targets: alsZiele(ziele), spare, effort: STUFEN[stufe] };
   return item.seltenheit === 'normal'
     ? { kind: 'lab', from: { baseId: item.baseId, level: item.level }, baseCost: basisPreis, ...gemeinsam }

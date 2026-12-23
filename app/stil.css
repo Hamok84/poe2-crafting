@@ -70,6 +70,17 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 .wegwahl [aria-pressed=true] b { color: var(--gold); }
 .wegwahl em { font-weight: 600; }
 .wegwahl small { grid-column: 1 / -1; }
+.freiwahl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.freiwahl span { color: var(--leise); }
+.freiwahl button { min-height: 44px; padding: 0 14px; border: 1px solid #6b7683; border-radius: 10px; background: var(--flaeche); }
+.freiwahl [aria-pressed=true] { border-color: var(--gold); color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold); }
+.gesichert { align-self: center; color: var(--gut); }
+.crafts { display: grid; gap: 8px; }
+.crafts li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--linie); }
+.craft { flex: 1; min-width: 0; display: grid; gap: 2px; min-height: 48px; padding: 8px 10px; text-align: left; background: none; border: 0; border-radius: 8px; overflow-wrap: anywhere; }
+.craft:hover { background: var(--hoch); }
+.craft b { color: var(--gold); font-weight: 600; }
+.craft small { color: var(--leise); }
 .veredeln { max-width: 62ch; }
 .ganzerweg .veredeln { padding-top: 10px; border-top: 1px solid var(--linie); }
 .drauf { justify-self: start; min-height: 44px; margin-top: 6px; padding: 0 14px; border: 1px solid #6b7683; border-radius: 22px; background: none; font-size: .94rem; }

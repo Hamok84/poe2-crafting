@@ -16,7 +16,9 @@ Die Kosten sind Durchschnittswerte. Mit Pech wird es deutlich teurer. Bei teuren
 
 ## Zwei Wege
 
-„Günstigster Weg“ lässt auf freien Plätzen irgendeinen Mod zu, „Genau mein Item“ nicht. Beide Preise stehen nebeneinander.
+„Günstigster Weg“ lässt auf freien Plätzen irgendeinen Mod zu, „Genau mein Item“ nicht. Beide Preise stehen nebeneinander. Du kannst auch nur die Präfixe oder nur die Suffixe frei halten.
+
+„Craft speichern“ merkt sich Item, Wünsche, Schritte und Ausgaben in deinem Browser, ohne Konto. Bis zu 30 Crafts passen hinein, danach fällt der älteste weg.
 
 Bei Ringen und Amuletten nennt die Seite auch den passenden Katalysator. Dass Qualität mit dem Omen of Catalysing Exaltation die Chancen beim Exalted Orb verschiebt, ist nicht eingerechnet.
 

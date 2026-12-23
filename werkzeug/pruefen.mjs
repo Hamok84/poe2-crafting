@@ -295,6 +295,11 @@ try {
   const amZiel = (m, i) => { const o = E.locateItem(eng, m, i); return o.ok ? E.stepFor(eng, m, o.key).nodes[0].isGoal : o.reason; };
   pruefe('Fremder Mod: günstig fertig, genau noch nicht', amZiel(vierPlan, fremd3) === true && amZiel(vg.m, fremd3) === false && amZiel(vg.m, mitFremdem) === true && !fremdeAmZiel(vg.m), [amZiel(vierPlan, fremd3), amZiel(vg.m, fremd3), amZiel(vg.m, mitFremdem)].join(', '));
   pruefe('Überzählige Mods gezählt, feste nicht', L.zuViel({ mods: [{ modId: 'a', fest: false }, { modId: 'b', fest: false }, { modId: 'c', fest: true }] }, [{ modId: 'a', tier: 1 }]) === 1);
+  // Nur eine Seite frei halten: liegt im Preis dazwischen und lässt auf der anderen Seite einen fremden Mod zu.
+  const nur = { prefix: rechne(goldring, vier, 'prefix').m, suffix: rechne(goldring, vier, 'suffix').m };
+  const zwischen = (m) => m.routes && m.expectedCost >= vierPlan.expectedCost * 0.98 && m.expectedCost <= vg.m.expectedCost * 1.02;
+  pruefe('Nur eine Seite frei: Preis zwischen beiden Wegen', zwischen(nur.prefix) && zwischen(nur.suffix), `Präfixe frei ${nur.prefix.expectedCost.toFixed(0)}, Suffixe frei ${nur.suffix.expectedCost.toFixed(0)}, zwischen ${vierPlan.expectedCost.toFixed(0)} und ${vg.m.expectedCost.toFixed(0)}`);
+  pruefe('Nur eine Seite frei: fremder Suffix nur bei „Präfixe frei“ erlaubt', amZiel(nur.prefix, fremd3) === true && amZiel(nur.suffix, fremd3) === false, [amZiel(nur.prefix, fremd3), amZiel(nur.suffix, fremd3)].join(', '));
   const kr = K.katalysatoren(eng, goldring, [leben, rfeuer, rkalt]).map((k) => k.name).sort().join();
   pruefe('Katalysatoren passend zum Ring, keine auf Stiefeln', kr === "Flesh Catalyst,Tul's Catalyst,Xoph's Catalyst" && K.katalysatoren(eng, l.item, ziele).length === 0 && K.katalysatoren(eng, amulett, vierA)[0].name === 'Adaptive Catalyst', kr);
 } finally {

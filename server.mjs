@@ -161,7 +161,7 @@ createServer(async (req, res) => {
   if (req.method === 'POST' && ['/wunsch', '/oeffnen', '/charakter', '/pob'].includes(pfad)) {
     const d = await eigeneNachricht(req).catch(() => null);
     if (pfad === '/wunsch' && typeof d?.text === 'string' && Array.isArray(d.ziele)) {
-      wunsch = { von: String(d.von), text: d.text, ziele: d.ziele, gewuenscht: d.gewuenscht === true, genau: d.genau === true, kauf: d.kauf, zeit: Date.now() };
+      wunsch = { von: String(d.von), text: d.text, ziele: d.ziele, gewuenscht: d.gewuenscht === true, genau: [true, 'prefix', 'suffix'].includes(d.genau) ? d.genau : false, kauf: d.kauf, zeit: Date.now() };
       for (const h of hoerer) h.write(`event: wunsch\ndata: ${JSON.stringify(wunsch)}\n\n`);
       res.writeHead(204).end();
     } else if (pfad === '/charakter' && typeof d?.name === 'string' && Array.isArray(d.teile) && d.teile.every((t) => typeof t?.text === 'string')) {
