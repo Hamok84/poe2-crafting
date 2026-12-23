@@ -30,6 +30,8 @@ Auf der Seite gibt es den Knopf „Fehler oder Wunsch anmerken“. Er stellt ein
 
 Kopierte Items erscheinen hier von selbst: [PoE2-Crafting-Windows.zip herunterladen](https://github.com/Hamok84/poe2-crafting/releases/latest/download/PoE2-Crafting-Windows.zip), ganz entpacken und „PoE2-Crafting starten.cmd“ doppelklicken. Das Paket ist nicht signiert, Windows kann davor warnen.
 
+Dazu liegt ein kleines Fenster mit dem nächsten Schritt über dem Spiel. Strg+Alt+X blendet es aus und wieder ein. Es braucht Microsoft Edge und das Spiel im randlosen Fenster.
+
 Aus dem Quelltext geht es mit Node.js ab Version 22:
 
     npm install

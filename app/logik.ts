@@ -120,6 +120,17 @@ export function startStufe(mod: EngineMod, level: number): number {
   return Math.min(mod.tiers.length, Math.max(3, beste));
 }
 
+/** Weniger verlangen: alles Fehlende, dazu nur die zwei besten Mods, die schon da sind. Null, wenn das nichts spart. */
+export function wenigerZiele(item: GelesenesItem, ziele: readonly Ziel[]): Ziel[] | null {
+  const da = ziele.filter((z) => erfuellt(item, z));
+  const fest = (z: Ziel): number => (item.mods.find((m) => m.modId === z.modId)?.fest ? 0 : 1);
+  const beste = [...da].sort((a, b) => fest(a) - fest(b) || a.tier - b.tier).slice(0, 2);
+  return da.length > 2 && da.length < ziele.length ? ziele.filter((z) => !da.includes(z) || beste.includes(z)) : null;
+}
+
+/** Zwei Stufen unter dem, was für dieses Item-Level üblich ist: da lohnt Anheben. */
+export const schwach = (mod: EngineMod, m: ItemMod, level: number): boolean => !m.fest && m.tier >= startStufe(mod, level) + 2;
+
 export function alsItem(item: GelesenesItem): ExistingItem {
   const seite = (s: Seite) => item.mods.filter((m) => m.seite === s).map((m) => ({
     modId: m.modId, tierDisplay: m.tier, ...(m.fest ? { fractured: true } : {}), ...(m.desecrated ? { desecrated: true } : {}),
@@ -135,6 +146,10 @@ export const STUFEN = {
   lang: { maxMillis: 300_000, withBonesMillis: 300_000, maxNodes: 4_000, maxSweeps: 20_000_000, solver: 'policy' },
 } as const;
 export type Stufe = keyof typeof STUFEN;
+
+/** Namen der Perfect Essences und Alloys, die zu den Wünschen gehören. */
+export const essenzenZu = (eng: Engine, item: GelesenesItem, ziele: readonly Ziel[]): string[] =>
+  ziele.map((z) => modVon(eng, item, z.modId)).filter((m) => m?.source === 'perfect' || m?.source === 'alloy').map((m) => m!.tiers[0]!.name);
 
 export function auftrag(eng: Engine, item: GelesenesItem, ziele: readonly Ziel[], basisPreis: number, stufe: Stufe): SolveRequest {
   const je = (s: Seite): number => ziele.filter((z) => modVon(eng, item, z.modId)?.type === s).length;

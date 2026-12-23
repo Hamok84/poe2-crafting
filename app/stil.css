@@ -119,6 +119,72 @@ progress::-moz-progress-bar { background: var(--gold); }
 .anmerken summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
 .anmerken pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: .94rem; color: var(--leise); margin: 0; }
 
+.basissuche { display: grid; gap: 8px; }
+.basissuche label { display: grid; gap: 4px; flex: 1 1 220px; }
+.basissuche .schmal { flex: 0 1 110px; }
+.basissuche input { width: 100%; min-height: 48px; }
+.treffer { max-height: 320px; overflow-y: auto; scrollbar-color: var(--linie) transparent; }
+.treffer button { width: 100%; min-height: 48px; display: flex; justify-content: space-between; align-items: center; gap: 12px; text-align: left; border: 0; border-top: 1px solid var(--linie); background: none; padding: 6px; }
+.treffer small { color: var(--leise); }
+.einkauf { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--linie); display: grid; gap: 10px; }
+.einkauf li { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-top: 1px solid var(--linie); }
+.einkauf em { color: var(--leise); font-style: normal; white-space: nowrap; }
+.einkauf p { max-width: 62ch; }
+.zwischenstand { display: grid; gap: 4px; }
+.zwischenstand .halt { font-weight: 600; color: var(--schlecht); }
+.zwischenstand .weiter { font-weight: 600; }
+.textknopf { border: 0; background: none; color: var(--gold); text-decoration: underline; min-height: 44px; padding: 0 4px; }
+
+/* Der Fragebogen: Inhalt rollt, Suche und Weiter bleiben unten am Daumen. */
+.fragen { height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+.rolle { overflow-y: auto; overscroll-behavior: contain; scrollbar-color: var(--linie) transparent; padding: 40px max(20px, calc(50vw - 24rem)) 32px; display: grid; gap: 14px; align-content: start; }
+.rolle section { display: grid; gap: 10px; margin-top: 14px; }
+.fragen footer { background: var(--flaeche); padding: 12px max(20px, calc(50vw - 24rem)); display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.fragen input[type=search] { width: 100%; min-width: 0; min-height: 50px; }
+.fusszeile { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; }
+.fusszeile input[type=search] { flex: 1 1 12rem; width: auto; }
+.kacheln { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr)); gap: 8px; }
+.kacheln.breit { grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); }
+.kacheln button { width: 100%; height: 100%; min-height: 64px; display: grid; align-content: center; text-align: left; background: var(--flaeche); border: 1px solid transparent; border-radius: 10px; padding: 10px 14px; line-height: 1.35; overflow-wrap: anywhere; }
+.kacheln button:hover, .wahl button:hover:enabled { background: var(--hoch); }
+.kacheln b { font-weight: 600; }
+.kacheln [aria-pressed=true] { border-color: var(--gold); }
+.wahl button { width: 100%; min-height: 54px; display: grid; text-align: left; border: 0; border-top: 1px solid var(--linie); background: none; padding: 8px 6px; line-height: 1.35; overflow-wrap: anywhere; }
+.wahl span, .fremd span { white-space: pre-line; }
+.wahl [aria-pressed=true] span, .wahl [aria-pressed=true] small { color: var(--gold); }
+.wahl button:disabled { cursor: default; }
+.wahl button:disabled span { color: var(--leise); }
+.themen { display: flex; flex-wrap: wrap; gap: 8px; }
+.themen button { min-height: 44px; padding: 0 14px; border: 1px solid transparent; border-radius: 22px; background: var(--hoch); }
+.themen [aria-pressed=true] { border-color: var(--gold); color: var(--gold); }
+.gewaehlt { background: var(--flaeche); border-radius: 14px; padding: 6px 16px; }
+.gewaehlt li:first-child { border-top: 0; }
+.fremd li { display: grid; padding: 8px 6px; border-top: 1px solid var(--linie); }
+
+/* Das kleine Fenster über dem Spiel: eine Spalte, dichter, der nächste Handgriff zuerst. */
+button.neben { background: none; }
+button.neben:disabled { opacity: .55; }
+.ausruestung { padding-top: 32px; }
+.teile { display: grid; gap: 8px; }
+.teile button, .teile div { width: 100%; min-height: 64px; display: grid; gap: 1px; text-align: left; background: var(--flaeche); border: 1px solid transparent; border-radius: 10px; padding: 10px 14px; overflow-wrap: anywhere; }
+.teile button:hover { background: var(--hoch); }
+.teile div { background: none; border-color: var(--linie); color: var(--leise); }
+.teile b { font-weight: 600; }
+.teile span { font-size: .94rem; color: var(--leise); }
+.teile .lohnt { color: var(--gold); }
+.importweg { display: grid; gap: 12px; margin-top: 14px; }
+.leiste .ausruestung { padding: 12px 14px 16px; }
+
+.leiste { font-size: 15px; }
+.leistenblatt { display: grid; gap: 14px; padding: 12px 14px 16px; align-content: start; }
+.leiste h1 { font-size: 1.6rem; }
+.leiste h2 { font-size: 1.05rem; }
+.leiste .zahlen { grid-template-columns: auto 1fr auto; gap: 4px 14px; padding: 8px 0; }
+.leiste .zahlen div:nth-child(3) { grid-column: auto; }
+.leiste .zahlen dd { font-size: 1rem; line-height: 1.3; }
+.leiste .auswahl { padding: 0; place-items: stretch; }
+.leiste .blatt { width: 100%; height: 100dvh; border-radius: 0; padding: 12px 14px; }
+
 .anleitung { display: grid; gap: 12px; margin-top: 12px; }
 .anleitung h2 { margin-top: 12px; }
 .leer:has(.anleitung) { padding-top: 6vh; align-content: start; }
@@ -128,6 +194,8 @@ progress::-moz-progress-bar { background: var(--gold); }
   .leer { min-height: 100dvh; align-content: end; padding: 20px 16px 24px; }
   .zahlen { grid-template-columns: 1fr 1fr; }
   .zahlen div:nth-child(3) { grid-column: 1 / -1; }
+  .rolle { padding: 20px 16px 24px; }
+  .fragen footer { padding: 10px 16px 12px; }
   .auswahl { padding: 0; place-items: end stretch; }
   .blatt { width: 100%; height: 88dvh; border-radius: 16px 16px 0 0; padding: 18px 16px 12px; }
   .blatt.anmerken { height: auto; max-height: 88dvh; }

@@ -28,10 +28,22 @@ const GRUNDLAGE: Record<string, { orb: string; omen?: string; wie: string }> = {
 /** „Exalt (Dextral, Greater)“ → Greater Exalted Orb mit Omen of Dextral Exaltation. */
 export function handgriff(roh: string): Handgriff {
   // Ist die Seite voll, tauscht der Knochen einen Mod aus: „… · replaces a prefix“.
-  const tausch = / · replaces a (prefix|suffix)$/.exec(roh);
+  const tausch = / · replaces a (prefix|suffix|mod)$/.exec(roh);
   if (tausch) {
     const h = handgriff(roh.slice(0, tausch.index));
-    return { ...h, wie: `Ersetzt ein ${tausch[1] === 'prefix' ? 'Präfix' : 'Suffix'}, weil die Seite voll ist. ${h.wie}` };
+    return { ...h, wie: `Ersetzt ${tausch[1] === 'prefix' ? 'ein Präfix' : tausch[1] === 'suffix' ? 'ein Suffix' : 'einen Mod'}, weil kein Platz frei ist. ${h.wie}` };
+  }
+  const loeser = / · removes the desecrated mod$/.exec(roh);
+  if (loeser) return { orb: roh.slice(0, loeser.index), omen: [], wie: 'Nimmt den Mod aus der Desecration herunter, damit das Item wieder einen Knochen annimmt.' };
+  const marke = /^(.+) · mark (.+), reveal$/.exec(roh);
+  if (marke) {
+    const was = marke[2]!.split(' + ').map((x) => {
+      const n = /^(any|\d+) unwanted (prefix|suffix)/.exec(x);
+      if (n) return n[1] === 'any' ? `ein ${n[2] === 'prefix' ? 'Präfix' : 'Suffix'}, das du nicht brauchst` : `${n[1]} ${n[2] === 'prefix' ? 'Präfixe' : 'Suffixe'}, die du nicht brauchst`;
+      const b = /^(\d+) blocking mods$/.exec(x);
+      return b ? `die ${b[1]} Mods, die im Weg sind` : 'den Mod, der im Weg ist';
+    });
+    return { orb: marke[1]!, omen: [], wie: `Markier ${was.join(' und ')}, dann aufdecken. Das Markierte wird ersetzt, und was neu kommt, sitzt danach fest (fractured).` };
   }
   const aktion = roh;
   if (aktion === START_OVER) {
@@ -55,6 +67,13 @@ export function handgriff(roh: string): Handgriff {
     else omen.push(teil);
   }
   return { orb: vorne + grund.orb, omen, wie: grund.wie };
+}
+
+/** Der Name, unter dem man es im Spiel und im Handel findet: Knochen nach Slot, Perfect Essence nach dem gewünschten Mod. */
+export function orbName(h: Handgriff, kategorie: string, essenzen: readonly string[]): string {
+  if (h.orb.endsWith('Abyssal Bone')) return h.orb.startsWith('Ancient') ? knochen(kategorie).replace('Preserved', 'Ancient') : knochen(kategorie);
+  if (h.orb === 'Perfect Essence' && essenzen.length > 0) return essenzen.join(' oder ');
+  return h.orb;
 }
 
 /** Knochen nach Slot, wie sie im Spiel heißen. */
@@ -107,6 +126,12 @@ const seite = (n: number, art: 'Präfix' | 'Suffix'): string => (n === 1 ? `ein 
 export function ausgang(von: EnginePolicyNode, nach: EnginePolicyNode | undefined, kante: EnginePolicyEdge): string {
   if (!nach) return 'Etwas anderes';
   if (nach.key === von.key) return 'Nichts ändert sich';
+  if (nach.fractured && !von.fractured) {
+    if (nach.fractured.brick) return 'Ein gewünschter Mod sitzt zu niedrig fest, dann neu anfangen';
+    const neu = nach.fractured.mods.filter((m) => !von.present.some((p) => p.text === m));
+    const satz = neu.length ? `${namen(neu)} sitzt fest drauf` : 'Ein Mod, den du nicht brauchst, sitzt fest';
+    return nach.isGoal ? `Fertig: ${satz}` : satz;
+  }
   const w = changesBetween(von, nach, kante);
   const teile: string[] = [];
   if (w.gained.length) teile.push(`${namen(w.gained)} ist drauf`);

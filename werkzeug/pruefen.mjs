@@ -3,6 +3,7 @@
 import { createServer } from 'vite';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { deflateSync } from 'node:zlib';
 
 const ORT = join(import.meta.dirname, '..');
 globalThis.fetch = async (adresse) => {
@@ -107,6 +108,92 @@ try {
   const link = L.handelsLink(eng, handel, l.item, ziele, 'Conquerors of Wraeclast').url;
   const frage = JSON.parse(new URL(link).searchParams.get('q'));
   pruefe('Handelslink sucht drei Mods', frage.query.stats[0].filters.length + frage.query.stats.length - 1 >= 3);
+
+  // Suche: deutsch wie englisch, und jede angebotene Basis muss der Leser wiedererkennen.
+  const S = await lade('app/suche.ts');
+  const kalt = pools.suffixes.filter((m) => S.passt('kälteres', m.text)).map((m) => m.text);
+  pruefe('deutsche Modsuche', kalt.length > 0 && kalt.every((x) => /cold/i.test(x) && /resist/i.test(x)), kalt.join(' | '));
+  pruefe('Umschrift und Englisch', S.passt('kaelte', '+#% to Cold Resistance') && S.passt('cold res', '+#% to Cold Resistance') && !S.passt('feuer', '+#% to Cold Resistance'));
+  const alle = S.basen(eng);
+  const kaputt = alle.filter((x) => { const y = L.liesItem(eng, S.basisText(x, 82)); return !y.ok || y.item.basis !== x.name || y.item.seltenheit !== 'normal' || y.item.level !== 82; });
+  pruefe('jede Basis lässt sich lesen', alle.length > 300 && kaputt.length === 0, `${alle.length} Basen${kaputt.length ? `, ${kaputt.length} nicht: ${kaputt.slice(0, 4).map((x) => `${x.name} (${L.liesItem(eng, S.basisText(x, 82)).fehler ?? 'anders gelesen'})`).join(', ')}` : ''}`);
+  const stiefel = alle.filter((x) => S.passt('stiefel', `${x.name} ${x.art}`));
+  pruefe('„stiefel“ findet Stiefel', stiefel.length > 5 && stiefel.every((x) => x.art === 'Boots'), `${stiefel.length}`);
+
+  // Einkaufsliste: aus denselben gewürfelten Crafts, deren Mittel oben gegen die Rechnung geprüft ist.
+  for (const [was, item, z] of [['weiß', weiss.item, [{ modId: tempo.id, tier: 3 }, { modId: kaelte.id, tier: 3 }]], ['selten', l.item, [...L.zieleAus(l.item), { modId: kaelte.id, tier: 3 }]]]) {
+    const m = runSolve(eng, { ...L.auftrag(eng, item, z, 1, 'normal'), playOut: true }).markov;
+    const p = S.einkauf(eng, 'Boots_str', m.replay, [], was === 'weiß');
+    const summe = m.replay.spendByMove.reduce((s, x) => s + x.spent, 0);
+    pruefe(`Einkaufsliste (${was})`, p.length > 0 && p.every((x) => !/Desecrate|unwanted|removes|Exalt \(|^(Exalt|Annul|Chaos)$/.test(x.name)) && Math.abs(summe / m.expectedCost - 1) < 0.1, p.map((x) => `${S.stueck(x.anzahl)} ${x.name}`).join(', '));
+    if (was === 'selten') {
+      const start = m.nodes.find((n) => n.isStart);
+      const mit = 'Desecrate (Sinistral, Omen of Abyssal Echoes)';
+      pruefe('Echoes nur, wenn es gebraucht wird', /Echoes/.test(start.action) && S.schrittFuer(eng, 'Boots_str', start.action, start.actionCost).omen.length === 0 && !p.some((x) => /Echoes/.test(x.name))
+        && S.schrittFuer(eng, 'Boots_str', mit, 7.342 + 125.4 + 0.4 * 527.4).omen.length === 2 && Math.abs(S.echoesAnteil(eng, 'Boots_str', mit, 7.342 + 125.4 + 0.4 * 527.4) - 0.4) < 0.001, `${start.action}: Anteil ${S.echoesAnteil(eng, 'Boots_str', start.action, start.actionCost).toFixed(4)}`);
+    }
+    pruefe(`Weiße Basis nur ab Weiß (${was})`, p.some((x) => x.name === 'Weiße Basis') === (was === 'weiß'));
+    const such = S.truhensuche(p.map((x) => x.name).filter((n) => n !== 'Weiße Basis'));
+    const muster = new RegExp(such.slice(1, -1), 'i');
+    pruefe(`Truhensuche trifft die Liste (${was})`, such.length <= 250 && p.filter((x) => x.name !== 'Weiße Basis').slice(0, 5).every((x) => muster.test(x.name)) && !muster.test('Scroll of Wisdom'), such);
+    const alleNamen = [...new Set(m.nodes.map((n) => n.action).filter(Boolean))];
+    const englisch = alleNamen.filter((x) => { const h = D.handgriff(x); return !h.wie || /Im Rechenkern|reveal|unwanted|removes/.test(h.wie + h.orb); });
+    pruefe(`Schritte übersetzt (${was})`, englisch.length === 0, englisch.length ? englisch.join(' | ') : `${alleNamen.length} Bezeichnungen`);
+    const aus = m.edges.map((k) => D.ausgang(m.nodes.find((n) => n.key === k.from), m.nodes.find((n) => n.key === k.to), k));
+    pruefe(`Ausgänge lesbar (${was})`, aus.every((x) => x && !/undefined|NaN/.test(x)), `${aus.length} Ausgänge`);
+  }
+
+  // ── Fragebogen: jede Art führt zu Basen und Mods, und nichts Unmögliches wird angeboten ──
+  const F = await lade('app/fragen.ts');
+  const arten = new Set(F.ARTEN.flatMap((x) => x.kategorien));
+  const ohne = [...eng.data.bases.values()].filter((x) => !/Tablet/.test(x.category) && !arten.has(x.category));
+  pruefe('Fragebogen kennt jede Item-Art', ohne.length === 0, ohne.map((x) => x.id).join(', '));
+  const wege = F.ARTEN.flatMap((x) => F.varianten(eng, x).map((v) => ({ x, v, b: F.basenZu(eng, v.id), m: F.alleMods(eng, v.id) })));
+  pruefe('jede Variante hat Namen, Basen und Mods', wege.every((w) => w.b.length > 0 && w.m.length > 10) && F.ARTEN.every((x) => { const v = F.varianten(eng, x).map((y) => y.name); return new Set(v).size === v.length; }), `${wege.length} Varianten, ${wege.reduce((s, w) => s + w.b.length, 0)} Basen`);
+  const falsch = wege.filter((w) => { const y = L.liesItem(eng, S.basisText(w.b[0], 82)); return !y.ok || y.item.baseId !== w.v.id; });
+  pruefe('gewählte Basis trägt genau die gezeigten Mods', falsch.length === 0, falsch.map((w) => w.v.id).join(', '));
+  const roh1 = JSON.parse(await readFile(join(ORT, 'kern/data/patches/1.0.0/base_items.json'), 'utf8')).items;
+  const verloren = wege.filter((w) => { const p = roh1.find((x) => x.id === w.v.id).pools; const soll = new Set(['normal', 'essence', 'desecrated'].flatMap((k) => [...(p[k]?.prefixes ?? []), ...(p[k]?.suffixes ?? [])])); return soll.size !== new Set(w.m.map((x) => x.id)).size; });
+  pruefe('kein Mod der Spieldaten fehlt in der Liste', verloren.length === 0, verloren.map((w) => w.v.id).join(', '));
+  const evasion = F.alleMods(eng, 'Boots_dex');
+  const res = evasion.filter((m) => m.source === 'normal' && F.themaPasst('Resistenzen', m.text)).map((m) => m.text);
+  pruefe('Resistenzen auf Evasion-Stiefeln', res.length === 4 && ['Fire', 'Cold', 'Lightning', 'Chaos'].every((x) => res.some((y) => y.includes(x))), res.join(' | '));
+  pruefe('Evasion-Stiefel ohne Energy Shield, Angriffstempo nur anderswo', !evasion.some((m) => m.source === 'normal' && /Energy Shield/.test(m.text)) && !evasion.some((m) => /Attack Speed/.test(m.text)) && F.anderswo(eng, 'Boots_dex', 'angriffstempo').some((x) => x.arten.includes('Handschuhe')));
+  const suf = evasion.filter((m) => m.source === 'normal' && m.type === 'suffix');
+  const drei = suf.filter((m) => /Resistance/.test(m.text)).slice(0, 3).map((m) => ({ modId: m.id, tier: 3 }));
+  const viertes = F.hindernis(evasion, drei, suf.find((m) => /Dexterity/.test(m.text)), 82);
+  // Shock und Chill teilen eine Familie. Essence neben gewürfelt erlaubt der Kern dagegen, wie im Spiel.
+  const dauer = suf.filter((m) => m.family === 'ReducedAilmentDuration');
+  const doppelt = F.hindernis(evasion, [{ modId: dauer[0].id, tier: 1 }], dauer[1], 82);
+  const frei = F.hindernis(evasion, drei.slice(0, 2), suf.find((m) => m.id === drei[2].modId), 82);
+  pruefe('viertes Suffix und doppelte Familie gesperrt', /vergeben/.test(viertes) && /schließt/.test(doppelt) && frei === null, [viertes, doppelt, frei].join(' | '));
+  const top = F.basenZu(eng, 'Boots_dex')[0];
+  const frisch = L.liesItem(eng, S.basisText(top, 82)).item;
+  const fw = loese(frisch, [{ modId: evasion.find((m) => m.source === 'normal' && /Movement Speed/.test(m.text)).id, tier: 3 }, drei[0]]);
+  pruefe('Weg für das Item aus dem Fragebogen', fw.m.feasible && fw.m.expectedCost > 0, `${top.name} (${top.text}), ${D.kosten(fw.m.expectedCost, E.priceBasis(eng).rates)}`);
+
+  // ── Charakter: dieselben Stiefel einmal vom Spiel, einmal aus Path of Building ──
+  const C = await lade('app/charakter.ts');
+  const mod = (description, flags) => ({ description, ...(flags ? { flags } : {}) });
+  const teil = (inventoryId, mehr) => ({ inventoryId, rarity: 'Rare', name: 'Storm Pace', typeLine: name, baseType: name, ilvl: 81, identified: true, explicitMods: [mod('30% increased Movement Speed', { fractured: true }), mod('+12% to [Resistances|Fire Resistance]')], ...mehr });
+  const spiel = C.ausSpiel({ name: 'Probe', class: 'Druid1', level: 88, league: 'Standard', equipment: [
+    teil('Boots'), teil('Ring', { corrupted: true }), teil('Helm', { rarity: 'Unique' }), teil('Flask', {}), teil('Gloves', { identified: false }), teil('Belt', { duplicated: true }),
+  ] }, 1);
+  const schuh = L.liesItem(eng, spiel.teile.find((t) => t.platz === 'Stiefel').text);
+  pruefe('Charakter vom Spiel gelesen', spiel.klasse === 'Druid' && spiel.teile.length === 5 && schuh.ok && schuh.item.mods.length === 2 && schuh.item.mods[0].fest && schuh.item.hinweise.every((h) => !/Nicht erkannt/.test(h)), spiel.teile.map((t) => `${t.platz}: ${C.befund(eng, t).text}`).join(' | '));
+  pruefe('Unveränderbares ist gesperrt', ['Ring 1', 'Helm', 'Handschuhe', 'Gürtel'].every((p) => !C.befund(eng, spiel.teile.find((t) => t.platz === p)).geht) && /4 Plätze frei, 1 schwacher Mod/.test(C.befund(eng, spiel.teile.find((t) => t.platz === 'Stiefel')).text));
+  const xml = `<?xml version="1.0"?><PathOfBuilding2><Build level="88" className="Druid" ascendClassName="None"/><Items activeItemSet="2"><Item id="7">\nRarity: RARE\nStorm Pace\n${name}\nUnique ID: abc\nItem Level: 81\nImplicits: 1\n{rune}+10 to maximum Life\n{fractured}30% increased Movement Speed\n{range:0.5}+(10-14)% to Fire Resistance\n<ModRange range="0.5" id="1"/></Item><ItemSet id="1"><Slot name="Boots" itemId="0"/></ItemSet><ItemSet id="2"><Slot itemId="7" name="Boots"/></ItemSet></Items></PathOfBuilding2>`;
+  const alsCode = (x) => deflateSync(x).toString('base64').replaceAll('+', '-').replaceAll('/', '_');
+  const pob = await C.ausPobCode(alsCode(xml), 1);
+  const pobSchuh = L.liesItem(eng, pob.teile[0].text);
+  pruefe('Charakter aus Path-of-Building-Code gleich', pobSchuh.ok && JSON.stringify(pobSchuh.item.mods) === JSON.stringify(schuh.item.mods), pob.name);
+  const absage = async (x) => C.ausPobCode(x, 1).then(() => '', (e) => e.message);
+  pruefe('Falscher Code erklärt', /Exile 1/.test(await absage(alsCode(xml.replaceAll('PathOfBuilding2', 'PathOfBuilding')))) && /Link/.test(await absage('https://pobb.in/abc')) && /vollständig/.test(await absage(alsCode(xml).slice(0, 80))));
+  const voll = { mods: [['a', 5], ['b', 1], ['c', 4], ['d', 2], ['e', 6]].map(([modId, tier]) => ({ modId, tier, fest: modId === 'a' })) };
+  const alle5 = L.zieleAus(voll).map((z) => (z.modId === 'e' ? { ...z, tier: 3 } : z));
+  pruefe('Weniger behalten: Festes, Bestes und der Wunsch', L.wenigerZiele(voll, alle5).map((z) => z.modId).join('') === 'abe' && L.wenigerZiele(voll, alle5.slice(3)) === null);
+  const hebe = runSolve(eng, L.auftrag(eng, schuh.item, [L.zieleAus(schuh.item)[0], { modId: feuer.id, tier: L.startStufe(feuer, 81) }], 1, 'normal')).markov;
+  pruefe('Schwacher Mod lässt sich anheben', hebe.expectedCost > 0 && Number.isFinite(hebe.expectedCost) && hebe.nodes.some((n) => n.isGoal), `${hebe.expectedCost?.toFixed(0)} Exalted, zuerst ${hebe.nodes.find((n) => n.isStart)?.action}`);
 } finally {
   await vite.close();
 }

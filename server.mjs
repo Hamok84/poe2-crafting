@@ -4,12 +4,12 @@ import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
-import { extname, join, normalize, sep } from 'node:path';
+import { dirname, extname, join, normalize, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
 const ORT = import.meta.dirname;
 const DIST = join(ORT, 'dist');
-const LAUF = join(ORT, 'lauf');
+const LAUF = process.env.LAUF_ORT ?? join(ORT, 'lauf');
 const PORT = Number(process.env.PORT ?? 8830);
 const QUELLE = 'https://raw.githubusercontent.com/Dboire9/POE2_HTC/HEAD/data/patches/1.0.0/prices.json';
 const STUNDE = 3_600_000;
@@ -58,6 +58,18 @@ const hoerer = new Set();
 let letztes = null;
 let ablageBereit = false;
 let empfangen = 0;
+/** Item und Wünsche, wie sie zuletzt auf einer Seite standen. So zeigen Handy, Browser und Leiste dasselbe. */
+let wunsch = null;
+
+/** Nur eigene Seiten dürfen etwas schicken: JSON erzwingt bei fremden Seiten eine Vorabfrage, die hier niemand beantwortet. */
+async function eigeneNachricht(req) {
+  const herkunft = req.headers.origin;
+  if (!/^application\/json/.test(req.headers['content-type'] ?? '') || !herkunft || new URL(herkunft).host !== req.headers.host) return null;
+  let roh = '';
+  for await (const s of req) { roh += s; if (roh.length > 50_000) return null; }
+  try { return JSON.parse(roh); } catch { return null; }
+}
+const NACH_AUSSEN = ['https://www.pathofexile.com/trade2/', 'https://github.com/Dboire9/POE2_HTC', 'https://github.com/Hamok84/poe2-crafting', 'https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/'];
 
 function melden(text) {
   empfangen++;
@@ -65,10 +77,50 @@ function melden(text) {
   for (const h of hoerer) h.write(`event: item\ndata: ${JSON.stringify(letztes)}\n\n`);
 }
 
+await mkdir(LAUF, { recursive: true });
+
+// ── Charaktere aus Path of Building ──────────────────────────────────────────
+// Path of Building meldet sich selbst beim Spiel an und legt die letzte Antwort als Datei neben sein Programm.
+// Hier wird nur diese Datei gelesen, nie die Anmeldung.
+
+const POB = process.env.POB_ORT ?? join(process.env.APPDATA ?? '', 'Path of Building Community (PoE2)');
+const POB_EXE = join(POB, 'Path of Building-PoE2.exe');
+const POB_ANTWORT = join(POB, 'poe_api_response.json');
+const CHARAKTERE = join(LAUF, 'charaktere.json');
+let charaktere = await readFile(CHARAKTERE, 'utf8').then(JSON.parse).catch(() => []);
+let pobStand = 0;
+
+async function charakterAblegen(name, eintrag) {
+  charaktere = [eintrag, ...charaktere.filter((c) => (c.spiel ?? c.fertig).name !== name)].slice(0, 20);
+  await writeFile(CHARAKTERE, JSON.stringify(charaktere));
+  for (const h of hoerer) h.write('event: charaktere\ndata: {}\n\n');
+}
+
+async function pobNachsehen() {
+  const info = await stat(POB_ANTWORT).catch(() => null);
+  if (!info || info.mtimeMs === pobStand) return;
+  let c;
+  try { c = JSON.parse(await readFile(POB_ANTWORT, 'utf8')).character; } catch { return; } // halb geschrieben: beim nächsten Mal
+  pobStand = info.mtimeMs;
+  const da = charaktere.find((x) => x.spiel?.name === c?.name);
+  if (!c?.name || !Array.isArray(c.equipment) || (da && da.zeit >= info.mtimeMs)) return;
+  await charakterAblegen(c.name, { zeit: info.mtimeMs, spiel: { name: c.name, class: c.class, level: c.level, league: c.league, equipment: c.equipment } });
+}
+await pobNachsehen();
+setInterval(() => { pobNachsehen().catch(() => undefined); }, 2_000).unref();
+
+function pobOeffnen() {
+  // Läuft es schon, reicht das offene Fenster.
+  const frage = spawn('tasklist.exe', ['/FI', 'IMAGENAME eq Path of Building-PoE2.exe', '/NH'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  let aus = '';
+  frage.stdout.on('data', (s) => { aus += s; });
+  frage.on('close', () => { if (!aus.includes('Path of Building')) spawn(POB_EXE, [], { cwd: dirname(POB_EXE), detached: true, stdio: 'ignore' }).on('error', () => undefined).unref(); });
+}
+
 function ablageStarten() {
   if (process.platform !== 'win32' || process.env.OHNE_ABLAGE) return;
   const kind = process.env.ABLAGE_PROBE ? spawn(process.execPath, [process.env.ABLAGE_PROBE], { stdio: ['ignore', 'pipe', 'ignore'] }) : spawn('powershell.exe', [
-    '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', join(ORT, 'zwischenablage.ps1'), String(process.pid),
+    '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', join(ORT, 'zwischenablage.ps1'), String(process.pid), ...(process.env.OHNE_LEISTE ? [] : [String(PORT), LAUF]),
   ], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
   let rest = '';
   kind.stdout.on('data', (stueck) => {
@@ -106,6 +158,25 @@ async function datei(res, pfad) {
 
 createServer(async (req, res) => {
   const pfad = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  if (req.method === 'POST' && ['/wunsch', '/oeffnen', '/charakter', '/pob'].includes(pfad)) {
+    const d = await eigeneNachricht(req).catch(() => null);
+    if (pfad === '/wunsch' && typeof d?.text === 'string' && Array.isArray(d.ziele)) {
+      wunsch = { von: String(d.von), text: d.text, ziele: d.ziele, gewuenscht: d.gewuenscht === true, kauf: d.kauf, zeit: Date.now() };
+      for (const h of hoerer) h.write(`event: wunsch\ndata: ${JSON.stringify(wunsch)}\n\n`);
+      res.writeHead(204).end();
+    } else if (pfad === '/charakter' && typeof d?.name === 'string' && Array.isArray(d.teile) && d.teile.every((t) => typeof t?.text === 'string')) {
+      await charakterAblegen(d.name, { zeit: Date.now(), fertig: d });
+      res.writeHead(204).end();
+    } else if (pfad === '/pob' && d && process.platform === 'win32' && await stat(POB_EXE).catch(() => null)) {
+      pobOeffnen();
+      res.writeHead(204).end();
+    } else if (pfad === '/oeffnen' && process.platform === 'win32' && NACH_AUSSEN.some((a) => String(d?.url).startsWith(a))) {
+      // Die Leiste hat ein eigenes Browserprofil. Links gehören in den gewohnten Browser.
+      spawn('rundll32.exe', ['url.dll,FileProtocolHandler', new URL(d.url).href], { stdio: 'ignore' });
+      res.writeHead(204).end();
+    } else res.writeHead(400).end();
+    return;
+  }
   if (req.method !== 'GET') { res.writeHead(405).end(); return; }
   if (pfad === '/preise.json') {
     res.writeHead(200, { 'content-type': ARTEN['.json'], 'cache-control': 'no-cache', 'content-encoding': 'gzip' }).end(gzipSync(preise));
@@ -116,9 +187,14 @@ createServer(async (req, res) => {
       .end(JSON.stringify({ ok: true, preiseGeholt, preiseFehler, ablageBereit, empfangen, offeneSeiten: hoerer.size }));
     return;
   }
+  if (pfad === '/charaktere') {
+    const da = process.platform === 'win32' && !!(await stat(POB_EXE).catch(() => null));
+    res.writeHead(200, { 'content-type': ARTEN['.json'], 'cache-control': 'no-store', 'content-encoding': 'gzip' }).end(gzipSync(JSON.stringify({ pob: da, liste: charaktere })));
+    return;
+  }
   if (pfad === '/ereignisse') {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
-    res.write(`event: hallo\ndata: ${JSON.stringify({ ablage: ablageBereit, letztes })}\n\n`);
+    res.write(`event: hallo\ndata: ${JSON.stringify({ ablage: ablageBereit, letztes, wunsch })}\n\n`);
     hoerer.add(res);
     req.on('close', () => hoerer.delete(res));
     return;
