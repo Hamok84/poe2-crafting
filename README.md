@@ -14,6 +14,12 @@ Zeigt zu einem Item aus Path of Exile 2 den günstigsten Crafting-Weg, Schritt f
 
 Die Kosten sind Durchschnittswerte. Mit Pech wird es deutlich teurer. Bei teuren Zielen lohnt sich vorher der Blick in den Handel, die Seite verlinkt die passende Suche.
 
+## Ohne Item anfangen
+
+„Wunsch-Item zusammenstellen“ fragt nacheinander Item, Verteidigung, Basis und Mods ab. Angeboten werden nur Mods, die auf die gewählte Basis passen, mit Suche auf Deutsch und Englisch. Danach steht der Weg ab der weißen Basis da.
+
+„Charakter importieren“ liest einen Path-of-Building-Code und zeigt, welche Teile sich verbessern lassen.
+
 ## Fehler melden und Änderungen vorschlagen
 
 Auf der Seite gibt es den Knopf „Fehler oder Wunsch anmerken“. Er stellt einen Text mit Item und angezeigtem Schritt zusammen, den du teilst, kopierst oder [hier auf GitHub](https://github.com/Hamok84/poe2-crafting/issues) meldest. Die Seite verschickt selbst nichts. Wer den Code ändern möchte, schickt einen Pull Request.
@@ -42,7 +48,7 @@ Danach http://127.0.0.1:8830/ öffnen. Das Programm liest die Zwischenablage nur
 
 ## Herkunft und Lizenz
 
-Der Rechenkern und die Spieldaten im Ordner `kern/` stammen aus [POE2 HTC](https://github.com/Dboire9/POE2_HTC) von Dboire9, Stand `aaad334` vom 22.12.2026. Die Dateien sind unverändert, Oberfläche, Tests, Besucherzählung und Fehlermeldedienst sind weggelassen. Die deutsche Oberfläche in `app/` ist neu, vom 22.12.2026, gebaut mit Claude Code. Die Preise kommen von poe.ninja über POE2 HTC.
+Der Rechenkern und die Spieldaten im Ordner `kern/` stammen aus [POE2 HTC](https://github.com/Dboire9/POE2_HTC) von Dboire9, Stand `aaad334` vom 22.12.2026. Die Dateien sind unverändert, Oberfläche, Tests, Besucherzählung und Fehlermeldedienst sind weggelassen. Die deutsche Oberfläche in `app/` ist neu, vom 22.12.2026, gebaut mit Claude Code. Die Preise kommen von poe.ninja über POE2 HTC. Grundwerte und Mindeststufen der Basen in `app/grundwerte.json` sind aus [Path of Building für PoE 2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2) ausgelesen, die Spieldaten darin gehören Grinding Gear Games.
 
 Alles steht unter der AGPL-3.0, siehe `LICENSE`.
 
