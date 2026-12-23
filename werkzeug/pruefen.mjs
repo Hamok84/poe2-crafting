@@ -173,6 +173,52 @@ try {
   const summe3 = liste3.reduce((s, x) => s + x.summe, 0);
   pruefe('Preisliste ergibt den Preis des Crafts', Math.abs(summe3 / ab - 1) < 0.1 && liste3.every((x) => x.summe >= 0), `${summe3.toFixed(1)} gegen ${ab.toFixed(1)}: ${liste3.slice(0, 4).map((x) => `${x.name} ${x.summe.toFixed(1)}`).join(', ')}`);
 
+  // ── Schon drauf: ein von Hand beschriebenes Item muss genau so gelesen werden, wie es gewählt wurde ──
+  const H = await lade('app/eigen.ts');
+  const FM = await lade('app/fragen.ts');
+  const anders = [];
+  let gelesen = 0;
+  let zwillinge = 0;
+  for (const basis of new Map(alle.map((x) => { const i = L.liesItem(eng, S.basisText(x, 100)).item; return [i.baseId, i]; })).values()) {
+    for (const m of FM.alleMods(eng, basis.baseId)) for (const t of m.tiers) {
+      const r = L.liesItem(eng, H.eigenText(eng, basis, [{ modId: m.id, tier: t.display }]));
+      gelesen++;
+      const wunsch = { modId: m.id, tier: t.display };
+      const genau = r.ok && r.item.mods[0]?.modId === m.id && r.item.mods[0].tier === t.display && !r.item.hinweise.length;
+      if (!genau) zwillinge++;
+      if (!r.ok || r.item.mods.length !== 1 || !L.erfuellt(r.item, H.angleichen(eng, r.item, [wunsch])[0]) || !H.vonHand(r.item)
+        || r.item.seltenheit !== (m.source === 'normal' ? 'magic' : 'rare') || r.item.mods[0].desecrated !== (m.source === 'desecrated')) anders.push(`${basis.baseId} ${m.id} T${t.display}: ${r.fehler ?? JSON.stringify([r.item.mods, r.item.hinweise])}`);
+    }
+  }
+  pruefe('jeder Mod kommt als „schon drauf“ richtig zurück', gelesen > 5000 && zwillinge < 40 && anders.length === 0, `${gelesen} Stufen, ${zwillinge} davon über einen gleichlautenden Mod${anders.length ? `, ${anders.length} anders: ${anders.slice(0, 5).join(' || ')}` : ''}`);
+  const beschrieben = L.liesItem(eng, H.eigenText(eng, ring, [leben, rfeuer])).item;
+  const zuDritt = L.liesItem(eng, H.eigenText(eng, ring, wunsch3)).item;
+  pruefe('Farbe folgt aus den Mods', beschrieben.seltenheit === 'magic' && zuDritt.seltenheit === 'rare' && zuDritt.mods.length === 3 && L.liesItem(eng, H.eigenText(eng, ring, [])).item.seltenheit === 'normal');
+  pruefe('kopiertes Item gilt nicht als beschrieben', !H.vonHand(l.item));
+  const nurRest = loese(beschrieben, wunsch3).m;
+  pruefe('mit „schon drauf“ wird nur der Rest gerechnet', Math.abs(nurRest.expectedCost - blau.rest) / blau.rest < 0.02 && nurRest.expectedCost < ab / 2, `${nurRest.expectedCost.toFixed(1)} statt ${ab.toFixed(1)} Exalted ab Weiß`);
+
+  // Das Beispiel aus dem Gespräch vom 23.12.2026: Ring mit Life und Strength, dazu Rarity und Fire Resistance.
+  // Direkt ab Blau wird der Rechner nicht fertig. Die Seite nimmt deshalb den Plan ab Weiß und steigt darin ein.
+  const goldring = L.liesItem(eng, S.basisText(alle.find((x) => x.name === 'Gold Ring'), 82)).item;
+  const vier = [leben, vom('suffixes', /to Strength$/), vom('prefixes', /Rarity of Items/), rfeuer];
+  const vierPlan = loese(goldring, vier, 'kurz').m;
+  const einstieg = [1, 2, 3].map((n) => E.locateItem(eng, vierPlan, L.alsItem(L.liesItem(eng, H.eigenText(eng, goldring, vier.slice(0, n))).item)));
+  const reste = einstieg.map((x) => (x.ok && x.level === undefined ? vierPlan.holdings.find((h) => h.key === x.key)?.cost : undefined));
+  pruefe('Ringbeispiel: Einstieg mit ein, zwei, drei fertigen Mods', !!vierPlan.routes && reste.every((x) => x > 0) && vierPlan.expectedCost > reste[0] && reste[0] > reste[1] && reste[1] > reste[2]
+    && einstieg.every((x) => !!E.stepFor(eng, vierPlan, x.key)?.nodes[0].action), `ab Weiß ${vierPlan.expectedCost.toFixed(0)}, danach ${reste.map((x) => x?.toFixed(0)).join(', ')} Exalted`);
+
+  // ── Gekaufte Basis: ein Desecrated-Mod darauf nähme dem Weg den einen Platz ──
+  const kennungen = (z) => { const q = JSON.parse(new URL(W.startLink(eng, handel, ring, wunsch3, { ...blau, ziele: z }, 'Conquerors of Wraeclast').url).searchParams.get('q')); return q.query.stats.flatMap((g) => g.filters.map((f) => f.id)); };
+  const gewoehnlich = kennungen([leben, rfeuer]);
+  const dunkel = FM.alleMods(eng, ring.baseId).find((m) => m.source === 'desecrated' && kennungen([{ modId: m.id, tier: 1 }]).length);
+  pruefe('Basissuche ohne Desecrated-Mods', gewoehnlich.length >= 2 && !gewoehnlich.some((x) => x.startsWith('desecrated.')) && /desecrated\./.test(L.handelsLink(eng, handel, ring, [leben], 'x').url), gewoehnlich.join(', '));
+  pruefe('gewünschter Desecrated-Mod bleibt auffindbar', !!dunkel && kennungen([{ modId: dunkel.id, tier: 1 }]).some((x) => x.startsWith('desecrated.')), dunkel?.text);
+
+  const mitArten = (arten) => { const q = JSON.parse(new URL(W.startLink(eng, handel, ring, wunsch3, { ...blau, ziele: [leben, rfeuer] }, 'x', arten).url).searchParams.get('q')).query; return { ids: q.stats.flatMap((g) => g.filters.map((f) => f.id.split('.')[0])), item: q.filters.misc_filters?.filters.fractured_item?.option }; };
+  const [beide, keine] = [mitArten({ desecrated: true, fractured: true }), mitArten({ desecrated: false, fractured: false })];
+  pruefe('Basissuche: Desecrated und Fractured einzeln schaltbar', ['explicit', 'desecrated', 'fractured'].every((x) => beide.ids.includes(x)) && beide.item === undefined && keine.ids.length >= 2 && keine.ids.every((x) => x === 'explicit') && keine.item === 'false');
+
   // ── Fragebogen: jede Art führt zu Basen und Mods, und nichts Unmögliches wird angeboten ──
   const F = await lade('app/fragen.ts');
   const arten = new Set(F.ARTEN.flatMap((x) => x.kategorien));
@@ -224,6 +270,33 @@ try {
   pruefe('Weniger behalten: Festes, Bestes und der Wunsch', L.wenigerZiele(voll, alle5).map((z) => z.modId).join('') === 'abe' && L.wenigerZiele(voll, alle5.slice(3)) === null);
   const hebe = runSolve(eng, L.auftrag(eng, schuh.item, [L.zieleAus(schuh.item)[0], { modId: feuer.id, tier: L.startStufe(feuer, 81) }], 1, 'normal')).markov;
   pruefe('Schwacher Mod lässt sich anheben', hebe.expectedCost > 0 && Number.isFinite(hebe.expectedCost) && hebe.nodes.some((n) => n.isGoal), `${hebe.expectedCost?.toFixed(0)} Exalted, zuerst ${hebe.nodes.find((n) => n.isStart)?.action}`);
+
+  // ── Aus dem Gespräch vom 23.12.2026: Amulett, zwei Wege, Katalysatoren ──
+  const { loese: mitRueckfall } = await lade('app/loesen.ts');
+  const K = await lade('app/katalysator.ts');
+  const amulett = L.liesItem(eng, S.basisText(alle.find((x) => x.name === 'Gold Amulet'), 82)).item;
+  const aMods = FM.alleMods(eng, amulett.baseId);
+  const aw = (...ids) => ids.map((x) => { const m = aMods.find((y) => y.id === `Amulets/${x}`); return { modId: m.id, tier: L.startStufe(m, 82) }; });
+  const rechne = (i, z, genau = false, stufe = 'kurz') => { const l = mitRueckfall(eng, L.auftrag(eng, i, z, 1, stufe, genau)); return { m: l.ergebnis.markov, ohne: l.ohneForgemarks }; };
+  const attribute = ['Strength', 'Dexterity', 'Intelligence'].map((x) => rechne(amulett, aw(`PerfectEssence_Percentage${x}`)).m);
+  pruefe('Amulett mit increased Strength, Dexterity oder Intelligence hat einen Weg', attribute.every((m) => m.routes && m.expectedCost > 0 && Number.isFinite(m.expectedCost)), attribute.map((m) => m.expectedCost.toFixed(1)).join(', '));
+  const vierA = aw('BaseSpirit', 'AllAttributes', 'PerfectEssence_PercentageStrength', 'Desecrated_AuraEffect');
+  const av = rechne(amulett, vierA), ag = rechne(amulett, vierA, true);
+  pruefe('Amulett aus dem Gespräch: Weg über den Rückfall ohne Forgemarks', !!av.m.routes && av.ohne && av.m.expectedCost > 0, `${av.m.expectedCost.toFixed(0)} Exalted`);
+  const aStarts = W.starts(av.m.holdings, vierA, av.m.expectedCost + 1);
+  pruefe('Amulett: blaue Basis mit Spirit und Attributen wird vorgeschlagen', aStarts.some((s) => s.seltenheit === 'magic' && s.ziele.length === 2 && s.ziele.includes(vierA[0]) && s.ziele.includes(vierA[1])), aStarts.map((s) => `${s.ziele.length} Mods bis ${s.wert.toFixed(0)}`).join(', '));
+  const vg = rechne(goldring, vier, true);
+  const fremdeAmZiel = (m) => m.nodes.filter((n) => n.isGoal).some((n) => (n.junkPrefixes ?? 0) + (n.junkSuffixes ?? 0) > 0);
+  pruefe('„Genau mein Item“ kostet mehr als der günstigste Weg', !!vg.m.routes && vg.m.expectedCost > vierPlan.expectedCost && !!ag.m.routes && ag.m.expectedCost > av.m.expectedCost, `Ring ${vierPlan.expectedCost.toFixed(0)} gegen ${vg.m.expectedCost.toFixed(0)}, Amulett ${av.m.expectedCost.toFixed(0)} gegen ${ag.m.expectedCost.toFixed(0)}`);
+  // Dasselbe fertige Item, einmal mit einem fremden Suffix: Nur der günstigste Weg darf dort aufhören.
+  const fertigText = H.eigenText(eng, goldring, vier);
+  const mitFremdem = L.alsItem(L.liesItem(eng, fertigText).item);
+  const fremd3 = { ...mitFremdem, suffixes: [...mitFremdem.suffixes, { modId: vom('suffixes', /to Dexterity$/).modId, tierDisplay: 3 }] };
+  const amZiel = (m, i) => { const o = E.locateItem(eng, m, i); return o.ok ? E.stepFor(eng, m, o.key).nodes[0].isGoal : o.reason; };
+  pruefe('Fremder Mod: günstig fertig, genau noch nicht', amZiel(vierPlan, fremd3) === true && amZiel(vg.m, fremd3) === false && amZiel(vg.m, mitFremdem) === true && !fremdeAmZiel(vg.m), [amZiel(vierPlan, fremd3), amZiel(vg.m, fremd3), amZiel(vg.m, mitFremdem)].join(', '));
+  pruefe('Überzählige Mods gezählt, feste nicht', L.zuViel({ mods: [{ modId: 'a', fest: false }, { modId: 'b', fest: false }, { modId: 'c', fest: true }] }, [{ modId: 'a', tier: 1 }]) === 1);
+  const kr = K.katalysatoren(eng, goldring, [leben, rfeuer, rkalt]).map((k) => k.name).sort().join();
+  pruefe('Katalysatoren passend zum Ring, keine auf Stiefeln', kr === "Flesh Catalyst,Tul's Catalyst,Xoph's Catalyst" && K.katalysatoren(eng, l.item, ziele).length === 0 && K.katalysatoren(eng, amulett, vierA)[0].name === 'Adaptive Catalyst', kr);
 } finally {
   await vite.close();
 }

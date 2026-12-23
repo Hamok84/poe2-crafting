@@ -151,10 +151,20 @@ export type Stufe = keyof typeof STUFEN;
 export const essenzenZu = (eng: Engine, item: GelesenesItem, ziele: readonly Ziel[]): string[] =>
   ziele.map((z) => modVon(eng, item, z.modId)).filter((m) => m?.source === 'perfect' || m?.source === 'alloy').map((m) => m!.tiers[0]!.name);
 
-export function auftrag(eng: Engine, item: GelesenesItem, ziele: readonly Ziel[], basisPreis: number, stufe: Stufe): SolveRequest {
+/** Plätze ohne Wunsch, je Seite. */
+export function freiePlaetze(eng: Engine, item: GelesenesItem, ziele: readonly Ziel[]): { prefixes: number; suffixes: number } {
   const je = (s: Seite): number => ziele.filter((z) => modVon(eng, item, z.modId)?.type === s).length;
-  // Plätze ohne Wunsch sind egal: dort darf am Ende stehen, was will.
-  const spare = { prefixes: Math.max(0, 3 - je('prefix')), suffixes: Math.max(0, 3 - je('suffix')) };
+  return { prefixes: Math.max(0, 3 - je('prefix')), suffixes: Math.max(0, 3 - je('suffix')) };
+}
+
+/** Mods, die bei „genau mein Item“ noch herunter müssen. Ein fester Mod geht nie ab. */
+export const zuViel = (item: GelesenesItem, ziele: readonly Ziel[]): number =>
+  item.mods.filter((m) => !m.fest && !ziele.some((z) => z.modId === m.modId)).length;
+
+/** `genau`: Am Ende steht nichts drauf, was niemand gewünscht hat. Sonst darf auf freien Plätzen stehen, was will. */
+export function auftrag(eng: Engine, item: GelesenesItem, ziele: readonly Ziel[], basisPreis: number, stufe: Stufe, genau = false): SolveRequest {
+  const fest = (s: Seite): number => item.mods.filter((m) => m.fest && m.seite === s && !ziele.some((z) => z.modId === m.modId)).length;
+  const spare = genau ? { prefixes: fest('prefix'), suffixes: fest('suffix') } : freiePlaetze(eng, item, ziele);
   const gemeinsam = { targets: alsZiele(ziele), spare, effort: STUFEN[stufe] };
   return item.seltenheit === 'normal'
     ? { kind: 'lab', from: { baseId: item.baseId, level: item.level }, baseCost: basisPreis, ...gemeinsam }

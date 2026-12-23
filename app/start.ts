@@ -55,12 +55,24 @@ export function noetigesLevel(eng: Engine, item: GelesenesItem, ziele: readonly 
   return Math.max(1, ...fehlt.map((z) => modVon(eng, item, z.modId)?.tiers.find((t) => t.display === z.tier)?.ilvl ?? 1));
 }
 
+/** Welche besonderen Mods auf der gekauften Basis sitzen dürfen. */
+export interface Arten { readonly desecrated: boolean; readonly fractured: boolean }
+export const ARTEN: Arten = { desecrated: false, fractured: true };
+
 /** Handelssuche nach genau dieser Basis mit diesen Mods. */
-export function startLink(eng: Engine, handel: GearTrade, item: GelesenesItem, ziele: readonly Ziel[], start: Start, liga: string): { url: string; ungenau: boolean } {
+export function startLink(eng: Engine, handel: GearTrade, item: GelesenesItem, ziele: readonly Ziel[], start: Start, liga: string, arten: Arten = ARTEN): { url: string; ungenau: boolean } {
   const { search, loose } = gearSearch(handel, eng.data, item.baseId, slotsOfTargets(alsZiele(start.ziele)));
-  const url = new URL(tradeUrl({ league: liga, rarity: start.seltenheit, ...search, baseName: item.basis }));
+  // Ein Item trägt höchstens einen Desecrated-Mod. Säße einer der Wünsche als solcher drauf, wäre der Platz
+  // vergeben, mit dem der Plan noch rechnet. Deshalb fehlen sie, bis jemand sie einschaltet oder sich einen wünscht.
+  const stats = start.ziele.flatMap((z) => {
+    const einzeln = gearSearch(handel, eng.data, item.baseId, slotsOfTargets(alsZiele([z]))).search.stats;
+    const dunkel = arten.desecrated || modVon(eng, item, z.modId)?.source === 'desecrated';
+    return einzeln.map((s) => ({ ...s, ids: s.ids.filter((id) => (dunkel || !id.startsWith('desecrated.')) && (arten.fractured || !id.startsWith('fractured.'))) }));
+  });
+  const url = new URL(tradeUrl({ league: liga, rarity: start.seltenheit, ...search, stats, baseName: item.basis }));
   // Den Filter fürs Item-Level kennt der Kern nicht, die Handelsseite schon.
-  const q = JSON.parse(url.searchParams.get('q')!) as { query: { filters: { type_filters: { filters: Record<string, unknown> } } } };
+  const q = JSON.parse(url.searchParams.get('q')!) as { query: { filters: { type_filters: { filters: Record<string, unknown> }; misc_filters?: unknown } } };
   q.query.filters.type_filters.filters.ilvl = { min: noetigesLevel(eng, item, ziele, start) };
+  if (!arten.fractured) q.query.filters.misc_filters = { filters: { fractured_item: { option: 'false' } } };
   return { url: `${url.origin}${url.pathname}?q=${encodeURIComponent(JSON.stringify(q))}`, ungenau: loose };
 }

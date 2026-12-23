@@ -14,9 +14,15 @@ Zeigt zu einem Item aus Path of Exile 2 den günstigsten Crafting-Weg, Schritt f
 
 Die Kosten sind Durchschnittswerte. Mit Pech wird es deutlich teurer. Bei teuren Zielen lohnt sich vorher der Blick in den Handel, die Seite verlinkt die passende Suche.
 
+## Zwei Wege
+
+„Günstigster Weg“ lässt auf freien Plätzen irgendeinen Mod zu, „Genau mein Item“ nicht. Beide Preise stehen nebeneinander.
+
+Bei Ringen und Amuletten nennt die Seite auch den passenden Katalysator. Dass Qualität mit dem Omen of Catalysing Exaltation die Chancen beim Exalted Orb verschiebt, ist nicht eingerechnet.
+
 ## Selbst anfangen oder eine Basis kaufen
 
-Bei einer weißen Basis zeigt die Seite, wie viel eine gekaufte Basis mit fertigen Wunsch-Mods höchstens kosten darf, etwa ein blauer Ring mit zwei passenden Mods. Sie verlinkt die Handelssuche dafür. Trag den gefundenen Preis ein, dann steht der günstigste Anfang da. Der geschätzte Preis des Crafts nennt jeden Posten zum aktuellen Marktpreis von poe.ninja.
+Bei einer weißen Basis zeigt die Seite, wie viel eine gekaufte Basis mit fertigen Wunsch-Mods höchstens kosten darf, etwa ein blauer Ring mit zwei passenden Mods. Sie verlinkt die Handelssuche dafür. Ob Basen mit Desecrated- oder Fractured-Mods dabei sind, stellst du ein. Trag den gefundenen Preis ein, dann steht der günstigste Anfang da. Der geschätzte Preis des Crafts nennt jeden Posten zum aktuellen Marktpreis von poe.ninja.
 
 ## Ohne Item anfangen
 
@@ -52,7 +58,7 @@ Danach http://127.0.0.1:8830/ öffnen. Das Programm liest die Zwischenablage nur
 
 ## Herkunft und Lizenz
 
-Der Rechenkern und die Spieldaten im Ordner `kern/` stammen aus [POE2 HTC](https://github.com/Dboire9/POE2_HTC) von Dboire9, Stand `aaad334` vom 22.12.2026. Die Dateien sind unverändert, Oberfläche, Tests, Besucherzählung und Fehlermeldedienst sind weggelassen. Die deutsche Oberfläche in `app/` ist neu, vom 22.12.2026, gebaut mit Claude Code. Die Preise kommen von poe.ninja über POE2 HTC. Grundwerte und Mindeststufen der Basen in `app/grundwerte.json` sind aus [Path of Building für PoE 2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2) ausgelesen, die Spieldaten darin gehören Grinding Gear Games.
+Der Rechenkern und die Spieldaten im Ordner `kern/` stammen aus [POE2 HTC](https://github.com/Dboire9/POE2_HTC) von Dboire9, Stand `aaad334` vom 22.12.2026. Geändert ist eine Zeile in `kern/packages/optimizer/src/markovLattice.ts` (23.12.2026, dort markiert), damit Amulette mit Perfect Essence für Attribute einen Weg finden. Oberfläche, Tests, Besucherzählung und Fehlermeldedienst sind weggelassen. Die deutsche Oberfläche in `app/` ist neu, vom 22.12.2026, gebaut mit Claude Code. Die Preise kommen von poe.ninja über POE2 HTC. Grundwerte und Mindeststufen der Basen in `app/grundwerte.json` sind aus [Path of Building für PoE 2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2) ausgelesen, die Spieldaten darin gehören Grinding Gear Games.
 
 Alles steht unter der AGPL-3.0, siehe `LICENSE`.
 

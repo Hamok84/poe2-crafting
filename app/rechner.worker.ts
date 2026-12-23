@@ -1,11 +1,12 @@
 /// <reference lib="webworker" />
 import { loadEngine } from '../kern/src/lib/engine.ts';
-import { runSolve, type SolveRequest, type SolveResult } from '../kern/src/lib/solve.ts';
+import type { SolveRequest, SolveResult } from '../kern/src/lib/solve.ts';
+import { loese } from './loesen.ts';
 
 export type Antwort =
   | { readonly art: 'bereit' }
   | { readonly art: 'fortschritt'; readonly anteil: number }
-  | { readonly art: 'fertig'; readonly ergebnis: SolveResult }
+  | { readonly art: 'fertig'; readonly ergebnis: SolveResult; readonly ohneForgemarks: boolean }
   | { readonly art: 'fehler'; readonly text: string };
 
 const senden = (a: Antwort): void => (self as unknown as DedicatedWorkerGlobalScope).postMessage(a);
@@ -14,12 +15,12 @@ void loadEngine().catch(() => undefined);
 self.onmessage = async (e: MessageEvent<SolveRequest>): Promise<void> => {
   try {
     let gemeldet = 0;
-    const ergebnis = runSolve(await loadEngine(), e.data, (p) => {
+    const loesung = loese(await loadEngine(), e.data, (p) => {
       if (p.fraction - gemeldet < 0.02) return;
       gemeldet = p.fraction;
       senden({ art: 'fortschritt', anteil: p.fraction });
     });
-    senden({ art: 'fertig', ergebnis });
+    senden({ art: 'fertig', ...loesung });
   } catch (fehler) {
     senden({ art: 'fehler', text: fehler instanceof Error ? fehler.message : String(fehler) });
   }

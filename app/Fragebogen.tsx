@@ -4,12 +4,14 @@ import { modTextAtTier } from '../kern/src/lib/engineMap.ts';
 import type { EngineMod } from '../kern/src/lib/engineTypes.ts';
 import { alleMods, anderswo, anzahl, ARTEN, basenZu, hindernis, SONSTIGES, THEMEN, themaPasst, varianten, type Art } from './fragen.ts';
 import { startStufe, type Ziel } from './logik.ts';
-import { basisText, passt } from './suche.ts';
+import { Drauf } from './Drauf.tsx';
+import { eigenText } from './eigen.ts';
+import { passt } from './suche.ts';
 
 export type Frage = 'art' | 'variante' | 'basis' | 'mods';
-interface Antworten { art: string; variante: string; basis: string; level: string; ziele: Ziel[]; suchen: Partial<Record<Frage, string>>; thema: string }
-const LEER: Antworten = { art: '', variante: '', basis: '', level: '82', ziele: [], suchen: {}, thema: '' };
-const SPEICHER = 'poe2-crafting.fragebogen';
+interface Antworten { art: string; variante: string; basis: string; level: string; ziele: Ziel[]; /** Mods, die auf der Basis schon sitzen. */ drauf: string[]; suchen: Partial<Record<Frage, string>>; thema: string }
+const LEER: Antworten = { art: '', variante: '', basis: '', level: '82', ziele: [], drauf: [], suchen: {}, thema: '' };
+export const FRAGENSPEICHER = 'poe2-crafting.fragebogen';
 const HERKUNFT: Partial<Record<EngineMod['source'], string>> = { essence: 'nur per Essence', perfect: 'nur per Perfect Essence', alloy: 'nur per Alloy', desecrated: 'nur per Desecration' };
 const GRUPPEN = [...new Set(ARTEN.map((a) => a.gruppe))];
 
@@ -18,9 +20,9 @@ export function Fragebogen({ eng, frage, weiter, fertig }: {
   eng: Engine; frage: Frage; weiter: (f: Frage) => void; fertig: (text: string, ziele: readonly Ziel[]) => void;
 }) {
   const [a, setA] = useState<Antworten>(() => {
-    try { return { ...LEER, ...JSON.parse(localStorage.getItem(SPEICHER) ?? '{}') as Partial<Antworten> }; } catch { return LEER; }
+    try { return { ...LEER, ...JSON.parse(localStorage.getItem(FRAGENSPEICHER) ?? '{}') as Partial<Antworten> }; } catch { return LEER; }
   });
-  useEffect(() => { try { localStorage.setItem(SPEICHER, JSON.stringify(a)); } catch { /* dann ohne */ } }, [a]);
+  useEffect(() => { try { localStorage.setItem(FRAGENSPEICHER, JSON.stringify(a)); } catch { /* dann ohne */ } }, [a]);
   const rolle = useRef<HTMLDivElement>(null);
   const feld = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -52,6 +54,12 @@ export function Fragebogen({ eng, frage, weiter, fertig }: {
   };
   const bisher = [jetzt !== 'art' && art?.name, (jetzt === 'basis' || jetzt === 'mods') && arten.length > 1 && variante?.name, jetzt === 'mods' && basis?.name].filter(Boolean).join(', ');
 
+  const kopfzeile = (
+    <nav className="kopfzeile" aria-label="Zurück und Zurücksetzen">
+      <button className="klein" onClick={() => history.back()}>Zurück</button>
+      {a.art && <button className="klein" onClick={() => { setA(LEER); if (jetzt !== 'art') weiter('art'); }}>Auswahl leeren</button>}
+    </nav>
+  );
   const suchfeld = (platz: string, name: string) => (
     <input ref={feld} id="fragensuche" type="search" value={suche} onChange={(e) => setSuche(e.target.value)} placeholder={platz} aria-label={name} />
   );
@@ -59,6 +67,7 @@ export function Fragebogen({ eng, frage, weiter, fertig }: {
   if (jetzt === 'art') {
     return (
       <main id={`frage-${jetzt}`} className="fragen"><div className="rolle" ref={rolle}>
+        {kopfzeile}
         <h1>Was willst du bauen?</h1>
         {GRUPPEN.map((g) => (
           <section key={g}>
@@ -76,11 +85,12 @@ export function Fragebogen({ eng, frage, weiter, fertig }: {
     const schaden = /Staves|Wands/.test(art!.kategorien[0]!);
     return (
       <main id={`frage-${jetzt}`} className="fragen"><div className="rolle" ref={rolle}>
+        {kopfzeile}
         <p className="leise">{bisher}</p>
         <h1>{schaden ? 'Für welchen Schaden?' : 'Welche Verteidigung soll die Basis haben?'}</h1>
         <ul className="kacheln breit">{arten.map((v) => (
           <li key={v.id}><button aria-pressed={v.id === a.variante} onClick={() => {
-            if (v.id !== a.variante) setA({ ...a, variante: v.id, basis: '', ziele: [], suchen: {}, thema: '' });
+            if (v.id !== a.variante) setA({ ...a, variante: v.id, basis: '', ziele: [], drauf: [], suchen: {}, thema: '' });
             weiter('basis');
           }}><b>{v.name}</b><small>{v.dazu}</small></button></li>
         ))}</ul>
@@ -93,6 +103,7 @@ export function Fragebogen({ eng, frage, weiter, fertig }: {
     return (
       <main id={`frage-${jetzt}`} className="fragen">
         <div className="rolle" ref={rolle}>
+          {kopfzeile}
           <p className="leise">{bisher}</p>
           <h1>Welche Basis genau?</h1>
           <p>Die besten Grundwerte stehen oben. Welche Mods möglich sind, ist bei allen hier gleich.</p>
@@ -119,7 +130,7 @@ export function Fragebogen({ eng, frage, weiter, fertig }: {
   const fremd = anderswo(eng, variante!.id, suche);
   const gewaehlt = a.ziele.flatMap((z) => { const m = mods.find((x) => x.id === z.modId); return m ? [{ z, m }] : []; });
   const umschalten = (m: EngineMod): void => setA({
-    ...a, ziele: a.ziele.some((z) => z.modId === m.id) ? a.ziele.filter((z) => z.modId !== m.id) : [...a.ziele, { modId: m.id, tier: startStufe(m, level) }],
+    ...a, drauf: a.drauf.filter((id) => id !== m.id), ziele: a.ziele.some((z) => z.modId === m.id) ? a.ziele.filter((z) => z.modId !== m.id) : [...a.ziele, { modId: m.id, tier: startStufe(m, level) }],
   });
   const beste = (m: EngineMod): number => (m.tiers.find((t) => t.ilvl <= level) ?? m.tiers.at(-1)!).display;
   // Nach einem gesenkten Item-Level kann eine gewählte Stufe unerreichbar sein.
@@ -129,15 +140,18 @@ export function Fragebogen({ eng, frage, weiter, fertig }: {
   return (
     <main id={`frage-${jetzt}`} className="fragen">
       <div className="rolle" ref={rolle}>
+        {kopfzeile}
         <p className="leise">{bisher}, Item-Level {level}</p>
         <h1>Welche Mods sollen drauf?</h1>
+        <p>Hast du schon eine Basis mit Mods? Wähl sie mit aus und tipp dort auf „schon drauf“.</p>
         {gewaehlt.length > 0 && (
           <ul className="mods gewaehlt" aria-label="Gewählte Mods">
             {gewaehlt.map(({ z, m }) => (
               <li key={m.id}>
-                <div className="modtext"><span>{modTextAtTier(m, z.tier)}</span><small>{m.type === 'prefix' ? 'Präfix' : 'Suffix'}{HERKUNFT[m.source] && `, ${HERKUNFT[m.source]}`}</small></div>
+                <div className="modtext"><span>{modTextAtTier(m, z.tier)}</span><small>{m.type === 'prefix' ? 'Präfix' : 'Suffix'}{HERKUNFT[m.source] && `, ${HERKUNFT[m.source]}`}</small>
+                  <Drauf name={m.text} an={a.drauf.includes(m.id)} setzen={(an) => setA({ ...a, drauf: an ? [...a.drauf, m.id] : a.drauf.filter((id) => id !== m.id) })} /></div>
                 <select aria-label={`Mindeststufe für ${m.text}`} value={z.tier} onChange={(e) => setA({ ...a, ziele: a.ziele.map((x) => (x === z ? { ...x, tier: Number(e.target.value) } : x)) })}>
-                  {m.tiers.filter((t) => t.ilvl <= level || t.display === z.tier).map((t) => <option key={t.display} value={t.display}>{`T${t.display}${t.display === 1 ? '' : '+'}${t.range ? `  ${t.range}` : ''}`}</option>)}
+                  {m.tiers.filter((t) => t.ilvl <= level || t.display === z.tier).map((t) => <option key={t.display} value={t.display}>{`T${t.display}${t.display === 1 || a.drauf.includes(m.id) ? '' : '+'}${t.range ? `  ${t.range}` : ''}`}</option>)}
                 </select>
                 <button className="klein" aria-label={`${m.text} streichen`} onClick={() => umschalten(m)}>weg</button>
               </li>
@@ -174,7 +188,7 @@ export function Fragebogen({ eng, frage, weiter, fertig }: {
         {suchfeld('Mod suchen, z. B. Resistenz', 'Mod suchen')}
         <div className="fusszeile">
           <p>Präfixe {anzahl(mods, a.ziele, 'prefix')}/3, Suffixe {anzahl(mods, a.ziele, 'suffix')}/3</p>
-          <button id="fragenfertig" className="haupt" disabled={gewaehlt.length === 0 || unerreichbar} onClick={() => fertig(basisText(basis!, level), gewaehlt.map(({ z }) => z))}>Weg zeigen</button>
+          <button id="fragenfertig" className="haupt" disabled={gewaehlt.length === 0 || unerreichbar} onClick={() => fertig(eigenText(eng, { baseId: variante!.id, basis: basis!.name, level }, gewaehlt.filter(({ m }) => a.drauf.includes(m.id)).map(({ z }) => z)), gewaehlt.map(({ z }) => z))}>Weg zeigen</button>
         </div>
       </footer>
     </main>

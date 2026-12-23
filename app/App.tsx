@@ -8,19 +8,24 @@ import type { Antwort } from './rechner.worker.ts';
 import { Anmerken } from './Anmerken.tsx';
 import { Ausruestung } from './Ausruestung.tsx';
 import { ausSpiel, type Charakter, type SpielCharakter } from './charakter.ts';
-import { Fragebogen, type Frage } from './Fragebogen.tsx';
+import { Fragebogen, FRAGENSPEICHER, type Frage } from './Fragebogen.tsx';
 import { Basissuche, Einkaufsliste, Kopieren, Zwischenstand } from './Fuehrung.tsx';
 import { Startwahl, startName, type Preiseingabe } from './Startwahl.tsx';
-import { startLink, starts, wege, type Start } from './start.ts';
+import { ARTEN, startLink, starts, wege, type Arten, type Start } from './start.ts';
+import { angleichen, eigenText, vonHand } from './eigen.ts';
+import { Drauf } from './Drauf.tsx';
+import { Wegwahl } from './Wegwahl.tsx';
+import { katalysatoren } from './katalysator.ts';
 import { basisLink, einkauf, passt, schrittFuer, truhensuche, type Posten } from './suche.ts';
 import {
-  alsItem, auftrag, erfuellt, essenzenZu, handelsLink, liesItem, modVon, schwach, startStufe, waehlbar, wenigerZiele, zieleAus,
+  alsItem, auftrag, erfuellt, essenzenZu, freiePlaetze, handelsLink, liesItem, modVon, schwach, startStufe, waehlbar, wenigerZiele, zieleAus, zuViel,
   type GelesenesItem, type Seite, type Stufe, type Ziel,
 } from './logik.ts';
 import { ausgang, grund, haeufig, handgriff, kosten, orbName, kostenMitGrenze, kurzname, prozent, SELTENHEIT, type Kurse } from './deutsch.ts';
 
 /** `craft`: dieselbe Basis mit denselben Wünschen, egal ob das Item noch weiß ist. */
-interface Plan { readonly signatur: string; readonly craft: string; readonly abWeiss: boolean; readonly markov: EngineMarkovResult; readonly wege: EngineResult; readonly stufe: Stufe }
+interface Plan { readonly signatur: string; readonly craft: string; readonly abWeiss: boolean; readonly markov: EngineMarkovResult; readonly wege: EngineResult; readonly stufe: Stufe; readonly ohneForgemarks: boolean;
+  /** Wo der Plan ab Weiß für ein beschriebenes Item beginnt: dort, wo dessen Mods schon drauf sind. */ readonly ab?: string }
 type Lauf = { readonly art: 'ruht' } | { readonly art: 'rechnet'; readonly anteil: number; readonly stufe: Stufe } | { readonly art: 'fehler'; readonly text: string };
 
 /** Die öffentliche Fassung läuft ohne eigenen Server: Items kommen nur durch Einfügen herein. */
@@ -44,7 +49,7 @@ const SPEICHER = 'poe2-crafting.v1';
 interface Kauf { fuer: string; wert: string; einheit: 'divine' | 'exalted'; /** Preise der Basen mit fertigen Mods. */ starts?: Record<string, Preiseingabe> }
 const LEER: Kauf = { fuer: '', wert: '', einheit: 'divine' };
 const kaufFuer = (item: GelesenesItem, ziele: readonly Ziel[]): string => JSON.stringify([item.baseId, ziele]);
-interface Wunsch { von: string; text: string; ziele: Ziel[]; gewuenscht: boolean; kauf?: Kauf; zeit: number }
+interface Wunsch { von: string; text: string; ziele: Ziel[]; gewuenscht: boolean; genau?: boolean; kauf?: Kauf; zeit: number }
 /** Vom Server kommt ein Charakter so, wie das Spiel ihn nennt, oder schon zerlegt aus einem Code. */
 interface Ablage { zeit: number; spiel?: SpielCharakter; fertig?: Charakter }
 const CHARAKTERE = 'poe2-crafting.charaktere';
@@ -52,22 +57,29 @@ const ansicht = (): string | undefined => (history.state as { auswahl?: string }
 const FRAGE = 'frage-';
 /** Welche Frage des Fragebogens der Verlauf gerade zeigt. */
 const frageJetzt = (): Frage | null => (ansicht()?.startsWith(FRAGE) ? ansicht()!.slice(FRAGE.length) as Frage : null);
-interface Gespeichert { text?: string; ziele?: Ziel[]; gewuenscht?: boolean; kauf?: Kauf; ausgaben?: number[]; basisPreis?: string; entwurf?: string }
+interface Gespeichert { text?: string; ziele?: Ziel[]; gewuenscht?: boolean; genau?: boolean; arten?: Arten; kauf?: Kauf; ausgaben?: number[]; basisPreis?: string; entwurf?: string }
 const gespeichert = ((): Gespeichert => {
   try { return JSON.parse(localStorage.getItem(SPEICHER) ?? '{}') as Gespeichert; } catch { return {}; }
 })();
+
+/** Blau oder selten, aber von Hand beschrieben: ein Klick auf „schon drauf“ ist kein Craft-Schritt. */
+const handgemacht = (i: GelesenesItem | null): boolean => i !== null && i.seltenheit !== 'normal' && vonHand(i);
+/** Von welcher Ansicht aus das Item geöffnet wurde. Danach heißt der Knopf zurück. */
+const herkunft = (): string | null => (history.state as { von?: string } | null)?.von ?? null;
+/** Was „Rückgängig“ nach dem Zurücksetzen wiederbringt. */
+interface Vorher { text: string; ziele: readonly Ziel[]; gewuenscht: boolean; genau: boolean; kauf: Kauf; ausgaben: readonly number[]; basisPreis: string; fragen: string | null }
 
 const zahlAus = (s: string): number | undefined => {
   const n = Number(s.trim().replace(',', '.'));
   return s.trim() !== '' && Number.isFinite(n) && n >= 0 ? n : undefined;
 };
 
-const signaturVon = (item: GelesenesItem, ziele: readonly Ziel[], basisPreis: number): string =>
-  JSON.stringify([item.baseId, item.level, ziele, item.seltenheit === 'normal' ? basisPreis : 0]);
-const craftVon = (item: GelesenesItem, ziele: readonly Ziel[]): string => JSON.stringify([item.baseId, item.level, ziele]);
+const signaturVon = (item: GelesenesItem, ziele: readonly Ziel[], basisPreis: number, genau: boolean): string =>
+  JSON.stringify([item.baseId, item.level, genau, ziele, item.seltenheit === 'normal' ? basisPreis : 0]);
+const craftVon = (item: GelesenesItem, ziele: readonly Ziel[], genau: boolean): string => JSON.stringify([item.baseId, item.level, genau, ziele]);
 /** Ein Plan ab Weiß gilt weiter, wenn aus der weißen Basis ein blaues oder seltenes Item geworden ist. */
-const gilt = (plan: Plan | null, item: GelesenesItem, ziele: readonly Ziel[], signatur: string): boolean =>
-  plan !== null && (plan.signatur === signatur || (plan.abWeiss && plan.markov.routes !== undefined && item.seltenheit !== 'normal' && plan.craft === craftVon(item, ziele)));
+const gilt = (plan: Plan | null, item: GelesenesItem, ziele: readonly Ziel[], signatur: string, genau: boolean): boolean =>
+  plan !== null && (plan.signatur === signatur || (plan.abWeiss && plan.markov.routes !== undefined && item.seltenheit !== 'normal' && plan.craft === craftVon(item, ziele, genau)));
 
 export function App() {
   const [eng, setEng] = useState<Engine | null>(null);
@@ -79,12 +91,17 @@ export function App() {
   const [ziele, setZiele] = useState<readonly Ziel[]>([]);
   /** Hat jemand etwas gewünscht? Dann heißt „nichts mehr offen“ fertig und nicht „noch nichts gewählt“. */
   const [gewuenscht, setGewuenscht] = useState(gespeichert.gewuenscht ?? false);
+  /** „Genau mein Item“ statt des günstigsten Wegs: Auf freien Plätzen bleibt nichts stehen. */
+  const [genau, setGenau] = useState(gespeichert.genau ?? false);
+  const [arten, setArten] = useState<Arten>(gespeichert.arten ?? ARTEN);
   const [kauf, setKauf] = useState<Kauf>(gespeichert.kauf ?? LEER);
   const [ausgaben, setAusgaben] = useState<readonly number[]>(LEISTE === null ? gespeichert.ausgaben ?? [] : []) /* die Leiste zählt je Sitzung, sonst hängt der vorige Craft noch dran */;
   const [streuung, setStreuung] = useState<{ sig: string; posten: Posten[]; prozente: readonly number[] } | null>(null);
   const [meldung, setMeldung] = useState<string | null>(null);
   const [basisPreis, setBasisPreis] = useState(gespeichert.basisPreis ?? '1');
   const [plan, setPlan] = useState<Plan | null>(null);
+  /** Der jeweils andere der beiden Wege, im Hintergrund gerechnet, damit beide Preise dastehen. */
+  const [zweit, setZweit] = useState<Plan | null>(null);
   const [ort, setOrt] = useState<readonly string[]>([]);
   const [lauf, setLauf] = useState<Lauf>({ art: 'ruht' });
   /** Die gekaufte Basis, mit der der Craft beginnt, statt mit einer weißen. */
@@ -100,8 +117,14 @@ export function App() {
     try { return JSON.parse(localStorage.getItem(CHARAKTERE) ?? '[]') as Charakter[]; } catch { return []; }
   });
   const [pob, setPob] = useState(false);
+  const [von, setVon] = useState<string | null>(herkunft);
+  const [vorher, setVorher] = useState<Vorher | null>(null);
+  /** Zählt Änderungen am beschriebenen Item, die die Signatur nicht sieht. */
+  const [handstand, setHandstand] = useState(0);
   const arbeiter = useRef<Worker | null>(null);
   const wuerfler = useRef<Worker | null>(null);
+  const vergleicher = useRef<Worker | null>(null);
+  const zuletztGeteilt = useRef('');
 
   useEffect(() => {
     loadEngine().then(setEng, () => setLadefehler(true));
@@ -109,14 +132,14 @@ export function App() {
   }, []);
 
   // ── Ein Item kommt herein, kopiert im Spiel oder von Hand eingefügt ────────
-  const jetzt = useRef({ item, ziele, plan, text, ort, basisPreis, start });
-  jetzt.current = { item, ziele, plan, text, ort, basisPreis, start };
+  const jetzt = useRef({ item, ziele, plan, text, ort, basisPreis, start, genau });
+  jetzt.current = { item, ziele, plan, text, ort, basisPreis, start, genau };
 
   /** Ein Schritt ist gemacht: seine Kosten zählen, und der Plan steht beim neuen Zustand. */
   const weiter = useCallback((nach: string | null) => {
     const { plan: p, ort: o, basisPreis: b } = jetzt.current;
     if (!eng || !p) return;
-    const hier = o.at(-1) ?? p.markov.nodes.find((n) => n.isStart)?.key;
+    const hier = o.at(-1) ?? p.ab ?? p.markov.nodes.find((n) => n.isStart)?.key;
     const n = hier ? stepFor(eng, p.markov, hier)?.nodes[0] : undefined;
     if (n?.action) setAusgaben((a) => [...a, n.actionCost ?? (handgriff(n.action!).neuAnfangen ? zahlAus(b) ?? 0 : 0)]);
     if (nach !== null) setOrt((x) => [...x, nach]);
@@ -133,6 +156,12 @@ export function App() {
     setItem(l.item);
     setEntwurf('');
     setAuswahl(null);
+    if (veraendert && (handgemacht(l.item) || (handgemacht(vorher.item) && l.item.seltenheit === 'normal'))) {
+      setAusgaben([]); setPlan(null); setOrt([]); setStart(null); setMeldung(null);
+      setZiele(angleichen(eng, l.item, alteZiele ?? (vorher.item?.baseId === l.item.baseId ? vorher.ziele : zieleAus(l.item))));
+      setHandstand((n) => n + 1);
+      return;
+    }
     if (alteZiele) { setZiele(alteZiele); setMeldung(null); return; }
     const gleicheBasis = vorher.item?.baseId === l.item.baseId;
     const hatWunsch = vorher.item !== null && vorher.ziele.some((z) => !erfuellt(vorher.item!, z));
@@ -144,6 +173,8 @@ export function App() {
       if (vorher.plan && !essence) {
         const wo = locateItem(eng, vorher.plan.markov, alsItem(l.item));
         if (wo.ok && wo.level === undefined) {
+          // Genau das beschriebene Item, jetzt aus dem Spiel kopiert: noch kein Schritt.
+          if (veraendert && vorher.ort.length === 0 && wo.key === vorher.plan.ab) { setMeldung(null); return; }
           // Die eben gekaufte Basis zu kopieren ist noch kein Schritt, sie steht nur genauer da als beim Aussuchen.
           if (veraendert && vorher.start && vorher.ort.length === 1 && vorher.item?.seltenheit === 'normal') setOrt([wo.key]);
           else if (veraendert) weiter(wo.key);
@@ -179,7 +210,7 @@ export function App() {
       fetch('/charakter', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(c) }).catch(() => undefined);
     }
   };
-  const zumTeil = (): void => { if (ansicht() === 'charakter' || frageJetzt()) history.pushState({ auswahl: 'teil' }, ''); setAusruestung(false); setFrage(null); };
+  const zumTeil = (): void => { if (ansicht() === 'charakter' || frageJetzt()) { const w = ansicht()!; history.pushState({ auswahl: 'teil', von: w }, ''); setVon(w); } setAusruestung(false); setFrage(null); };
   /** Ein Teil aus der Ausrüstung ist immer ein neuer Craft, auch wenn die Basis dieselbe ist wie eben. */
   const teilOeffnen = (t: string): void => {
     const l = eng && liesItem(eng, t);
@@ -194,32 +225,70 @@ export function App() {
   /** Das Wunsch-Item aus dem Fragebogen: eine weiße Basis, auf der noch alles fehlt. */
   const wunschItem = (t: string, z: readonly Ziel[]): void => {
     if (!eng || !liesItem(eng, t).ok) return;
-    setAusgaben([]); setPlan(null); setOrt([]); setKauf(LEER);
+    setAusgaben([]); setPlan(null); setOrt([]); setStart(null); setKauf(LEER);
     annehmen(t, z);
     setGewuenscht(true);
     zumTeil();
     scrollTo(0, 0);
   };
 
+  /** „Schon drauf“ an- oder abwählen. Die Stufe gehört dann dem Mod auf dem Item. */
+  const draufSetzen = (z: Ziel, drauf: boolean): void => {
+    if (!eng || !item) return;
+    const mods = [...item.mods.filter((m) => m.modId !== z.modId).map((m) => ({ modId: m.modId, tier: m.tier })), ...(drauf ? [z] : [])];
+    annehmen(eigenText(eng, item, mods), ziele.map((x) => (x.modId === z.modId ? z : x)));
+    setGewuenscht(true);
+  };
+
+  // ── Alles zurücksetzen, und der Weg zurück, falls es ein Versehen war ───────
+  const leeren = useCallback(() => {
+    arbeiter.current?.terminate();
+    arbeiter.current = null;
+    wuerfler.current?.terminate();
+    vergleicher.current?.terminate();
+    setZweit(null); setGenau(false);
+    zuletztGeteilt.current = '';
+    setText(''); setEntwurf(''); setItem(null); setZiele([]); setGewuenscht(false); setKauf(LEER); setAusgaben([]); setBasisPreis('1');
+    setPlan(null); setOrt([]); setStart(null); setLauf({ art: 'ruht' }); setStreuung(null); setMeldung(null); setAuswahl(null); setVon(null);
+  }, []);
+  const zuruecksetzen = (): void => {
+    let fragenStand: string | null = null;
+    try { fragenStand = localStorage.getItem(FRAGENSPEICHER); localStorage.removeItem(FRAGENSPEICHER); } catch { /* dann ohne */ }
+    setVorher({ text, ziele, gewuenscht, genau, kauf, ausgaben, basisPreis, fragen: fragenStand });
+    leeren();
+    history.replaceState(null, '');
+    setAusruestung(false); setFrage(null);
+    if (!OEFFENTLICH) fetch('/wunsch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ von: ICH, text: '', ziele: [], gewuenscht: false }) }).catch(() => undefined);
+    scrollTo(0, 0);
+  };
+  const wiederholen = (): void => {
+    if (!vorher) return;
+    if (vorher.fragen !== null) try { localStorage.setItem(FRAGENSPEICHER, vorher.fragen); } catch { /* dann ohne */ }
+    annehmen(vorher.text, vorher.ziele);
+    setGewuenscht(vorher.gewuenscht); setGenau(vorher.genau); setKauf(vorher.kauf); setAusgaben(vorher.ausgaben); setBasisPreis(vorher.basisPreis);
+    setVorher(null);
+  };
+
   // ── Dieselben Wünsche auf Handy, Browser und Leiste ─────────────────────────
-  const zuletztGeteilt = useRef('');
   const uebernehmen = useCallback((w: Wunsch) => {
     if (w.von === ICH) return;
-    zuletztGeteilt.current = JSON.stringify([w.text, w.ziele, w.gewuenscht, w.kauf ?? LEER]);
+    if (!w.text) { leeren(); return; }
+    zuletztGeteilt.current = JSON.stringify([w.text, w.ziele, w.gewuenscht, w.kauf ?? LEER, w.genau ?? false]);
     setKauf(w.kauf ?? LEER);
     const da = jetzt.current;
     const gleich = JSON.stringify(da.ziele) === JSON.stringify(w.ziele);
     if (w.text !== da.text || !da.item) annehmen(w.text, gleich && da.item ? undefined : w.ziele);
     else if (!gleich) setZiele(w.ziele);
     setGewuenscht(w.gewuenscht);
-  }, [annehmen]);
+    if ((w.genau ?? false) !== da.genau) { setGenau(w.genau ?? false); setOrt([]); }
+  }, [annehmen, leeren]);
   useEffect(() => {
     if (OEFFENTLICH || !item) return;
-    const neu = JSON.stringify([text, ziele, gewuenscht, kauf]);
+    const neu = JSON.stringify([text, ziele, gewuenscht, kauf, genau]);
     if (neu === zuletztGeteilt.current) return;
     zuletztGeteilt.current = neu;
-    fetch('/wunsch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ von: ICH, text, ziele, gewuenscht, kauf }) }).catch(() => undefined);
-  }, [item, text, ziele, gewuenscht, kauf]);
+    fetch('/wunsch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ von: ICH, text, ziele, gewuenscht, kauf, genau }) }).catch(() => undefined);
+  }, [item, text, ziele, gewuenscht, kauf, genau]);
 
   // Beim Öffnen den letzten Stand wiederherstellen.
   const wiederhergestellt = useRef(false);
@@ -227,14 +296,14 @@ export function App() {
     if (!eng || wiederhergestellt.current) return;
     wiederhergestellt.current = true;
     if (gespeichert.text && LEISTE === null) {
-      zuletztGeteilt.current = JSON.stringify([gespeichert.text, gespeichert.ziele ?? [], gespeichert.gewuenscht ?? false, gespeichert.kauf ?? LEER]);
+      zuletztGeteilt.current = JSON.stringify([gespeichert.text, gespeichert.ziele ?? [], gespeichert.gewuenscht ?? false, gespeichert.kauf ?? LEER, gespeichert.genau ?? false]);
       annehmen(gespeichert.text, gespeichert.ziele);
     }
   }, [eng, annehmen]);
 
   useEffect(() => {
-    try { localStorage.setItem(SPEICHER, JSON.stringify({ text, ziele, gewuenscht, kauf, ausgaben, basisPreis, entwurf })); } catch { /* voller Speicher: dann eben ohne */ }
-  }, [text, ziele, gewuenscht, kauf, ausgaben, basisPreis, entwurf]);
+    try { localStorage.setItem(SPEICHER, JSON.stringify({ text, ziele, gewuenscht, genau, arten, kauf, ausgaben, basisPreis, entwurf })); } catch { /* voller Speicher: dann eben ohne */ }
+  }, [text, ziele, gewuenscht, genau, arten, kauf, ausgaben, basisPreis, entwurf]);
 
   useEffect(() => {
     if (!eng || OEFFENTLICH) return;
@@ -271,17 +340,19 @@ export function App() {
   // ── Rechnen, sobald etwas fehlt ────────────────────────────────────────────
   const preis = zahlAus(basisPreis) ?? 0;
   const offen = item ? ziele.filter((z) => !erfuellt(item, z)) : [];
-  const signatur = item ? signaturVon(item, ziele, preis) : '';
+  /** Bei „genau mein Item“ ist auch ein überzähliger Mod noch Arbeit. */
+  const rest = offen.length + (item && genau && ziele.length > 0 ? zuViel(item, ziele) : 0);
+  const signatur = item ? signaturVon(item, ziele, preis, genau) : '';
 
   /** Den fertigen Plan im Hintergrund durchwürfeln: daraus kommen Einkaufsliste und Streuung. */
-  const wuerfeln = useCallback((i: GelesenesItem, z: readonly Ziel[], sig: string) => {
+  const wuerfeln = useCallback((i: GelesenesItem, z: readonly Ziel[], sig: string, g: boolean) => {
     if (!eng) return;
     wuerfler.current?.terminate();
     const w = new Worker(new URL('./rechner.worker.ts', import.meta.url), { type: 'module' });
     wuerfler.current = w;
     w.onmessage = (e: MessageEvent<Antwort>) => {
       const a = e.data;
-      if (a.art === 'bereit') { w.postMessage({ ...auftrag(eng, i, z, preis, 'normal'), playOut: true }); return; }
+      if (a.art === 'bereit') { w.postMessage({ ...auftrag(eng, i, z, preis, 'normal', g), playOut: true }); return; }
       if (a.art === 'fortschritt') return;
       w.terminate();
       if (a.art !== 'fertig' || a.ergebnis.kind === 'method') return;
@@ -290,51 +361,90 @@ export function App() {
     };
   }, [eng, preis]);
 
-  const rechnen = useCallback((stufe: Stufe) => {
-    const { item: i, ziele: z } = jetzt.current;
+  /** Rechnet still den anderen der beiden Wege. Findet sich keiner, steht dort kein Preis, und ein Tipp rechnet ihn richtig. */
+  const vergleichen2 = useCallback((i: GelesenesItem, z: readonly Ziel[], g: boolean) => {
+    vergleicher.current?.terminate();
+    const frei = eng && freiePlaetze(eng, i, z);
+    if (!eng || !frei || LEISTE !== null || frei.prefixes + frei.suffixes === 0) return;
+    const w = new Worker(new URL('./rechner.worker.ts', import.meta.url), { type: 'module' });
+    vergleicher.current = w;
+    const von: GelesenesItem = handgemacht(i) ? { ...i, seltenheit: 'normal', mods: [] } : i;
+    w.onmessage = (e: MessageEvent<Antwort>) => {
+      const a = e.data;
+      if (a.art === 'bereit') { w.postMessage(auftrag(eng, von, z, preis, 'normal', g)); return; }
+      if (a.art === 'fortschritt') return;
+      w.terminate();
+      if (a.art !== 'fertig' || a.ergebnis.kind === 'method' || !a.ergebnis.markov.routes) return;
+      const r = a.ergebnis;
+      const wo = von === i ? null : locateItem(eng, r.markov, alsItem(i));
+      if (wo && !(wo.ok && wo.level === undefined)) return;
+      setZweit({ ...(wo?.ok ? { ab: wo.key } : {}), signatur: signaturVon(i, z, preis, g), craft: craftVon(i, z, g), abWeiss: von.seltenheit === 'normal', markov: r.markov, wege: r.kind === 'item' ? r.plan : r.result, stufe: 'normal', ohneForgemarks: a.ohneForgemarks });
+    };
+  }, [eng, preis]);
+
+  const rechnen = useCallback((stufe: Stufe, direkt = false) => {
+    const { item: i, ziele: z, genau: g } = jetzt.current;
     if (!eng || !i) return;
     arbeiter.current?.terminate();
     const w = new Worker(new URL('./rechner.worker.ts', import.meta.url), { type: 'module' });
     arbeiter.current = w;
-    const sig = signaturVon(i, z, preis);
+    // Ein beschriebenes Item trägt nur Wünsche. Der Plan ab Weiß kennt diesen Zustand schon und ist viel schneller
+    // fertig als eine eigene Rechnung ab Blau. Nur wenn er dort nicht vorkommt, wird direkt gerechnet.
+    const abWeiss = handgemacht(i) && !direkt;
+    const von: GelesenesItem = abWeiss ? { ...i, seltenheit: 'normal', mods: [] } : i;
+    const sig = signaturVon(i, z, preis, g);
     setLauf({ art: 'rechnet', anteil: 0, stufe });
     const fertig = (l: Lauf): void => { w.terminate(); if (arbeiter.current === w) { arbeiter.current = null; setLauf(l); } };
     w.onerror = () => fertig({ art: 'fehler', text: 'Die Rechnung ist abgebrochen.' });
     w.onmessage = (e: MessageEvent<Antwort>) => {
       const a = e.data;
-      if (a.art === 'bereit') { w.postMessage(auftrag(eng, i, z, preis, stufe)); return; }
+      if (a.art === 'bereit') { w.postMessage(auftrag(eng, von, z, preis, stufe, g)); return; }
       if (a.art === 'fortschritt') { setLauf({ art: 'rechnet', anteil: a.anteil, stufe }); return; }
+      if (a.art === 'fehler' && abWeiss) { fertig({ art: 'ruht' }); rechnen(stufe, true); return; }
       if (a.art === 'fehler') { fertig({ art: 'fehler', text: grund(a.text) }); return; }
       const r = a.ergebnis;
       if (r.kind === 'method') return;
       const m = r.markov;
-      setPlan({ signatur: sig, craft: craftVon(i, z), abWeiss: i.seltenheit === 'normal', markov: m, wege: r.kind === 'item' ? r.plan : r.result, stufe });
+      const wo = abWeiss && m.routes ? locateItem(eng, m, alsItem(i)) : null;
+      const ab = wo?.ok && wo.level === undefined ? wo.key : undefined;
+      if (abWeiss && ab === undefined) {
+        fertig({ art: 'ruht' });
+        if (stufe === 'kurz' && m.stoppedEarly) rechnen('normal'); else rechnen(stufe, true);
+        return;
+      }
+      setPlan({ ...(ab === undefined ? {} : { ab }), signatur: sig, craft: craftVon(i, z, g), abWeiss: von.seltenheit === 'normal', markov: m, wege: r.kind === 'item' ? r.plan : r.result, stufe, ohneForgemarks: a.ohneForgemarks });
       setOrt([]);
       setStart(null);
       fertig({ art: 'ruht' });
-      if (stufe === 'kurz' && (m.stoppedEarly || m.withoutBones || m.bound !== 'exact')) rechnen('normal');
-      else if (m.routes) wuerfeln(i, z, sig);
+      if (stufe === 'kurz' && (m.stoppedEarly || m.withoutBones || m.bound !== 'exact' || a.ohneForgemarks)) rechnen('normal');
+      else {
+        if (m.routes && !abWeiss) wuerfeln(i, z, sig, g);
+        vergleichen2(i, z, !g);
+      }
     };
-  }, [eng, preis, wuerfeln]);
+  }, [eng, preis, wuerfeln, vergleichen2]);
 
   useEffect(() => {
-    if (!item || gilt(plan, item, ziele, signatur)) return;
+    if (!item || gilt(plan, item, ziele, signatur, genau)) return;
     arbeiter.current?.terminate();
     arbeiter.current = null;
     setLauf({ art: 'ruht' });
     wuerfler.current?.terminate();
+    vergleicher.current?.terminate();
     setPlan(null);
-    if (offen.length === 0) return;
+    setZweit(null);
+    if (rest === 0) return;
     const t = setTimeout(() => rechnen('kurz'), 350);
     return () => clearTimeout(t);
     // Neu rechnen nur, wenn sich Item-Art oder Ziel ändern, nicht bei jedem Craft-Schritt.
-  }, [signatur, plan?.signatur, rechnen, item === null, offen.length === 0]);
+  }, [signatur, plan?.signatur, rechnen, item === null, rest === 0, handstand]);
 
   // Die Zurück-Taste des Geräts schließt die Auswahl.
   const oeffnen = (s: Seite): void => { history.pushState({ auswahl: s }, ''); setAuswahl(s); };
   useEffect(() => {
     const zurueck = (): void => {
       if (jetzt.current.start && ansicht() !== 'start' && jetzt.current.ort.length <= 1) { setStart(null); setOrt([]); setAusgaben([]); }
+      if (ansicht() === 'teil' || !ansicht()) setVon(herkunft());
       setAuswahl(null); setAnhang(null); setAusruestung(ansicht() === 'charakter'); setFrage(LEISTE === null ? frageJetzt() : null); };
     addEventListener('popstate', zurueck);
     return () => removeEventListener('popstate', zurueck);
@@ -389,9 +499,39 @@ export function App() {
     scrollTo(0, 0);
   };
   const startwahl = item && vergleichen && (
-    <Startwahl liste={startliste} abWeiss={abWeiss} wege={wege(abWeiss, startliste, (id) => inExalted(eingaben[id]), kaufpreis)} eingaben={eingaben} kurse={kurse} text={modText} anfangen={mitStart}
-      link={(s) => (handel && basis.league ? startLink(eng, handel, item, ziele, s, basis.league) : null)}
+    <Startwahl liste={startliste} abWeiss={abWeiss} wege={wege(abWeiss, startliste, (id) => inExalted(eingaben[id]), kaufpreis)} eingaben={eingaben} kurse={kurse} text={modText} anfangen={mitStart} desecration={plan.markov.nodes.some((n) => n.action?.startsWith('Desecrate'))}
+      link={(s) => (handel && basis.league ? startLink(eng, handel, item, ziele, s, basis.league, arten) : null)} arten={arten} setzeArten={setArten}
       setzen={(id, p) => setKauf({ ...(kauf.fuer === kaufFuer(item, ziele) ? kauf : LEER), fuer: kaufFuer(item, ziele), starts: { ...eingaben, [id]: p } })} />
+  );
+  // Beide Wege stehen zur Wahl, solange noch kein Schritt gemacht ist. Danach gilt der gewählte.
+  const frei = item ? freiePlaetze(eng, item, ziele) : { prefixes: 0, suffixes: 0 };
+  const preisVon = (g: boolean): number | null => {
+    if (!item) return null;
+    const p = [plan, zweit].find((x) => x?.markov.routes && x.signatur === signaturVon(item, ziele, preis, g));
+    if (!p) return null;
+    const k = p.ab === undefined ? p.markov.expectedCost + (p.abWeiss ? preis : 0) : stepFor(eng, p.markov, p.ab)?.nodes[0]?.expectedCost;
+    return k !== undefined && Number.isFinite(k) ? k : null;
+  };
+  const umstellen = (g: boolean): void => {
+    if (!item || g === genau) return;
+    if (zweit && zweit.signatur === signaturVon(item, ziele, preis, g)) {
+      const alt = plan;
+      arbeiter.current?.terminate(); arbeiter.current = null; setLauf({ art: 'ruht' });
+      setPlan(zweit);
+      setZweit(alt?.markov.routes ? alt : null);
+      if (!handgemacht(item)) wuerfeln(item, ziele, zweit.signatur, g);
+    }
+    setGenau(g);
+  };
+  const wegwahl = item && offen.length > 0 && ort.length === 0 && !start && frei.prefixes + frei.suffixes > 0 && (
+    <Wegwahl genau={genau} setzen={umstellen} guenstig={preisVon(false)} passend={preisVon(true)} frei={frei} kurse={kurse} rechnet={lauf.art === 'rechnet'} />
+  );
+  const kopfzeile = item && (
+    <nav className="kopfzeile" aria-label="Zurück und Zurücksetzen">
+      {start ? <button className="klein" onClick={() => history.back()}>Zurück zum Vergleich</button>
+        : von && <button className="klein" onClick={() => history.back()}>{von === 'charakter' ? 'Zurück zur Ausrüstung' : 'Zurück zur Auswahl'}</button>}
+      <button className="klein" onClick={zuruecksetzen}>Alles zurücksetzen</button>
+    </nav>
   );
   const gestartet = !start && startwahl && startliste[0] ? (
     <p className="vorab">Vor dem ersten Orb: Eine gekaufte Basis kann den Craft um bis zu {kosten(Math.max(...startliste.map((s) => s.wert)), kurse)} billiger machen.
@@ -401,7 +541,7 @@ export function App() {
     <p className="gestartet"><b className={start.seltenheit}>{startName(start, modText)}</b> Kauf diese Basis und kopier sie im Spiel mit Strg+Alt+C. Sitzt noch etwas anderes darauf, passt sich der Weg an.</p>
   );
   const ergebnis = item && (
-    <Ergebnis eng={eng} item={item} offen={offen.length} hatZiele={ziele.length > 0} gewuenscht={gewuenscht} plan={plan} ort={ort} weiter={weiter} zurueck={zurueck} ausgaben={ausgaben} essenzen={essenzenZu(eng, item, ziele)}
+    <Ergebnis eng={eng} item={item} ziele={ziele} genau={genau} offen={rest} hatZiele={ziele.length > 0} gewuenscht={gewuenscht} plan={plan} ort={ort} weiter={weiter} zurueck={zurueck} ausgaben={ausgaben} essenzen={essenzenZu(eng, item, ziele)}
       stand={(rest) => <Zwischenstand ausgaben={ausgaben} rest={rest} kauf={kaufpreis} kurse={kurse} neuZaehlen={() => setAusgaben([])} />} lauf={lauf} kurse={kurse}
       rechnen={rechnen} preis={preis} weniger={wenigerZiele(item, ziele)} setZiele={setZiele}
       kaufLink={handel && basis.league && offen.length > 0 ? handelsLink(eng, handel, item, ziele, basis.league).url : undefined} />
@@ -427,15 +567,16 @@ export function App() {
         {!item && !meldung && <><h1>Kopier ein Item</h1><p>Maus über das Item, dann <kbd>Strg</kbd> <kbd>Alt</kbd> <kbd>C</kbd>.</p></>}
         {item && (
           <>
-            <section className="schritt" aria-live="polite">{gestartet}{ergebnis}</section>
+            <section className="schritt" aria-live="polite">{gestartet}{ergebnis}{wegwahl}</section>
             {(liste || kaufen || startwahl) && <details className="anderes"><summary>Preis und günstigster Anfang</summary>{startwahl}{liste}{kaufen}</details>}
             {/* Solange nichts gewünscht ist, sind die Wünsche der nächste Handgriff, danach nur noch Beiwerk. */}
             <details className="anderes" key={String(offen.length > 0 || gewuenscht)} open={offen.length === 0 && !gewuenscht}>
               <summary>{item.name}: Wünsche ansehen und ändern</summary>
-              <ItemKarte eng={eng} item={item} ziele={ziele} setZiele={setZiele} oeffnen={oeffnen} />
+              <ItemKarte eng={eng} item={item} ziele={ziele} setZiele={setZiele} draufSetzen={draufSetzen} oeffnen={oeffnen} />
             </details>
           </>
         )}
+        {kopfzeile}
         {zurAusruestung}
         <p className="fuss"><kbd>Strg</kbd> <kbd>Alt</kbd> <kbd>X</kbd> blendet das Fenster aus und wieder ein.</p>
         {auswahlblatt}
@@ -448,6 +589,7 @@ export function App() {
       <main className="leer">
         <h1>{OEFFENTLICH ? 'Finde den günstigsten Crafting-Weg für dein PoE-2-Item' : 'Kopier ein Item im Spiel'}</h1>
         <p>Fahr in Path of Exile 2 mit der Maus über das Item und drück <kbd>Strg</kbd> <kbd>Alt</kbd> <kbd>C</kbd>. {verbunden === 'an' ? 'Es erscheint hier von selbst.' : 'Danach hier einfügen.'}</p>
+        {vorher && <button className="neben" onClick={wiederholen}>Zurücksetzen rückgängig machen</button>}
         {meldung && <p className="warnung" role="alert">{meldung}</p>}
         <Einfuegen wert={entwurf} setzen={setEntwurf} annehmen={annehmen} />
         <h2>Noch kein Item? Stell dir eins zusammen</h2>
@@ -467,8 +609,10 @@ export function App() {
     <>
       <main id="craft" className="flaeche">
         <section className="schritt" aria-live="polite">
+          {kopfzeile}
           {meldung && <p className="warnung" role="alert">{meldung}</p>}
           {gestartet}
+          {wegwahl}
           {ergebnis}
           {startwahl}
           {liste}
@@ -476,7 +620,7 @@ export function App() {
         </section>
         <section className="item">
           <button className="neben" onClick={() => fragen('art')}>Neues Wunsch-Item zusammenstellen</button>
-          <ItemKarte eng={eng} item={item} ziele={ziele} setZiele={setZiele} oeffnen={oeffnen} />
+          <ItemKarte eng={eng} item={item} ziele={ziele} setZiele={setZiele} draufSetzen={draufSetzen} oeffnen={oeffnen} />
           {item.seltenheit === 'normal' && (
             <div className="wege">
               {basis.league && <a href={basisLink(item.basis, basis.league)} target="_blank" rel="noreferrer">Weiße {item.basis} im Handel suchen</a>}
@@ -542,9 +686,11 @@ function Einfuegen({ wert, setzen, annehmen }: { wert: string; setzen: (s: strin
   );
 }
 
-function ItemKarte({ eng, item, ziele, setZiele, oeffnen }: {
-  eng: Engine; item: GelesenesItem; ziele: readonly Ziel[]; setZiele: (z: readonly Ziel[]) => void; oeffnen: (s: Seite) => void;
+function ItemKarte({ eng, item, ziele, setZiele, draufSetzen, oeffnen }: {
+  eng: Engine; item: GelesenesItem; ziele: readonly Ziel[]; setZiele: (z: readonly Ziel[]) => void; draufSetzen: (z: Ziel, drauf: boolean) => void; oeffnen: (s: Seite) => void;
 }) {
+  // Ein im Spiel kopiertes Item weiß selbst, was drauf ist. Nur ein beschriebenes fragt danach.
+  const hand = vonHand(item);
   const mods = useMemo(() => new Map([...ziele, ...item.mods].map((z) => [z.modId, modVon(eng, item, z.modId)])), [eng, item, ziele]);
   const gruppe = (s: Seite, name: string) => {
     const drin = ziele.filter((z) => mods.get(z.modId)?.type === s);
@@ -561,15 +707,16 @@ function ItemKarte({ eng, item, ziele, setZiele, oeffnen }: {
               <li key={z.modId} className={ok ? 'da' : 'fehlt'}>
                 <div className="modtext">
                   <span>{da ? da.zeile : modTextAtTier(mod, z.tier)}</span>
-                  <small>{ok ? (da?.fest ? 'fest auf dem Item' : 'auf dem Item, bleibt') : da ? `auf dem Item, aber nur Stufe ${da.tier}` : `fehlt noch${QUELLE[mod.source] ?? ''}`}</small>
+                  <small>{ok && hand ? 'schon drauf, bleibt' : ok ? (da?.fest ? 'fest auf dem Item' : 'auf dem Item, bleibt') : da ? `auf dem Item, aber nur Stufe ${da.tier}` : `fehlt noch${QUELLE[mod.source] ?? ''}`}</small>
                   {ok && da && z.tier === da.tier && schwach(mod, da, item.level) && (
                     <button className="textknopf" onClick={() => setZiele(ziele.map((x) => (x === z ? { ...x, tier: startStufe(mod, item.level) } : x)))}>Schwach, auf T{startStufe(mod, item.level)} anheben</button>
                   )}
+                  {hand && <Drauf name={kurzname(mod.text)} an={!!da} setzen={(an) => draufSetzen(z, an)} />}
                 </div>
                 <select aria-label={`Mindeststufe für ${kurzname(mod.text)}`} value={z.tier}
-                  onChange={(e) => setZiele(ziele.map((x) => (x === z ? { ...x, tier: Number(e.target.value) } : x)))}>
+                  onChange={(e) => (hand && da ? draufSetzen({ ...z, tier: Number(e.target.value) }, true) : setZiele(ziele.map((x) => (x === z ? { ...x, tier: Number(e.target.value) } : x))))}>
                   {mod.tiers.filter((t) => t.ilvl <= item.level || t.display === z.tier).map((t) => (
-                    <option key={t.display} value={t.display}>{`T${t.display}${t.display === 1 ? '' : '+'}${t.range ? `  ${t.range}` : ''}`}</option>
+                    <option key={t.display} value={t.display}>{`T${t.display}${t.display === 1 || (hand && da) ? '' : '+'}${t.range ? `  ${t.range}` : ''}`}</option>
                   ))}
                 </select>
                 {!da?.fest && (
@@ -598,7 +745,8 @@ function ItemKarte({ eng, item, ziele, setZiele, oeffnen }: {
         <h2>{item.name}</h2>
         <p>{item.name === item.basis ? '' : `${item.basis}, `}{SELTENHEIT[item.seltenheit]}, Item-Level {item.level}</p>
       </header>
-      {item.hinweise.map((h) => <p key={h} className="warnung">{h}</p>)}
+      {/* Bei einem beschriebenen Item steht die Stufe fest, da gibt es nichts zu schätzen. */}
+      {!handgemacht(item) && item.hinweise.map((h) => <p key={h} className="warnung">{h}</p>)}
       {gruppe('prefix', 'Präfix')}
       {gruppe('suffix', 'Suffix')}
     </div>
@@ -642,14 +790,14 @@ function Auswahl({ eng, item, ziele, seite, waehlen, schliessen }: {
   );
 }
 
-function Ergebnis({ eng, item, offen, hatZiele, gewuenscht, plan, ort, weiter, zurueck, ausgaben, essenzen, stand, lauf, kurse, rechnen, preis, kaufLink, weniger, setZiele }: {
-  eng: Engine; item: GelesenesItem; offen: number; hatZiele: boolean; gewuenscht: boolean; plan: Plan | null; ort: readonly string[];
+function Ergebnis({ eng, item, ziele, genau, offen, hatZiele, gewuenscht, plan, ort, weiter, zurueck, ausgaben, essenzen, stand, lauf, kurse, rechnen, preis, kaufLink, weniger, setZiele }: {
+  eng: Engine; item: GelesenesItem; ziele: readonly Ziel[]; genau: boolean; offen: number; hatZiele: boolean; gewuenscht: boolean; plan: Plan | null; ort: readonly string[];
   weiter: (nach: string) => void; zurueck: () => void; ausgaben: readonly number[]; essenzen: readonly string[]; stand: (rest: number) => ReactNode; lauf: Lauf; kurse: Kurse | undefined; rechnen: (s: Stufe) => void; preis: number; kaufLink: string | undefined;
   weniger: readonly Ziel[] | null; setZiele: (z: readonly Ziel[]) => void;
 }) {
   const m = plan?.markov;
   const start = m?.nodes.find((n) => n.isStart)?.key;
-  const hier = ort.at(-1) ?? start;
+  const hier = ort.at(-1) ?? plan?.ab ?? start;
   const schritt = useMemo(() => (m && hier ? stepFor(eng, m, hier) : null), [eng, m, hier]);
   const weg = useMemo(() => {
     if (!m || !hier) return [];
@@ -658,11 +806,18 @@ function Ergebnis({ eng, item, offen, hatZiele, gewuenscht, plan, ort, weiter, z
   }, [eng, m, hier, start]);
 
   const gekostet = ausgaben.length > 0 && <p>Gekostet hat es rund {kosten(ausgaben.reduce((s, x) => s + x, 0), kurse)} in {ausgaben.length} {ausgaben.length === 1 ? 'Schritt' : 'Schritten'}.</p>;
+  // Qualität auf Ringen und Amuletten verstärkt Mods einer Sorte. In den Craft-Kosten steckt sie nicht.
+  const sorten = katalysatoren(eng, item, ziele);
+  const beste = sorten.filter((k) => k.mods.length === sorten[0]!.mods.length);
+  const modName = (id: string): string => kurzname(modVon(eng, item, id)?.text ?? id);
+  const veredeln = beste.length > 0 && (
+    <p className="veredeln">Zum Schluss Qualität drauf, bis 20 %: {beste.slice(0, 3).map((k) => `${k.name} verstärkt ${k.mods.map(modName).join(' und ')}`).join('. Oder: ')}. Es geht nur eine Sorte, eine andere ersetzt sie.</p>
+  );
   const balken = lauf.art === 'rechnet' && (
     <p className="rechnet"><progress value={lauf.anteil} max={1} aria-label="Fortschritt der Rechnung" />{lauf.stufe === 'kurz' ? 'Rechnet …' : 'Rechnet genauer. Das dauert bis zu einer Minute …'}</p>
   );
 
-  if (offen === 0 && ort.length === 0 && gewuenscht && hatZiele) return <><h1>Fertig</h1><p>Alle Wünsche sind auf dem Item. Hör hier auf.</p>{gekostet}</>;
+  if (offen === 0 && ort.length === 0 && gewuenscht && hatZiele) return <><h1>Fertig</h1><p>Alle Wünsche sind auf dem Item. Hör hier auf.</p>{gekostet}{veredeln}</>;
   if (offen === 0 && ort.length === 0) {
     return hatZiele || item.mods.length === 0
       ? <><h1>Was soll auf das Item?</h1><p>{item.mods.length > 0 ? 'Alles, was drauf ist, bleibt. Stell Mods auf „egal“, die weg dürfen, und wünsch dir, was fehlt.' : 'Wünsch dir ein Präfix oder Suffix.'} Der Weg erscheint dann hier.</p></>
@@ -699,7 +854,7 @@ function Ergebnis({ eng, item, offen, hatZiele, gewuenscht, plan, ort, weiter, z
 
   const knoten = schritt.nodes[0]!;
   if (knoten.isGoal) {
-    return <><h1>Fertig</h1><p>Alle Wünsche sind auf dem Item. Hör hier auf.</p>{gekostet}{ort.length > 0 && <button className="klein" onClick={zurueck}>Einen Schritt zurück</button>}</>;
+    return <><h1>Fertig</h1><p>Alle Wünsche sind auf dem Item. Hör hier auf.</p>{gekostet}{veredeln}{ort.length > 0 && <button className="klein" onClick={zurueck}>Einen Schritt zurück</button>}</>;
   }
   const h = schrittFuer(eng, item.baseId, knoten.action ?? '', knoten.actionCost ?? 0);
   const kategorie = eng.data.bases.get(item.baseId)?.category ?? '';
@@ -717,12 +872,27 @@ function Ergebnis({ eng, item, offen, hatZiele, gewuenscht, plan, ort, weiter, z
   const schlechte = schwelle === undefined ? [] : kanten.filter((k) => (nach.get(k.to)?.expectedCost ?? 0) > schwelle).slice(0, 3).map((k) => ausgang(knoten, nach.get(k.to), k));
   // Teure Schritte über dem Preis der Basis sind der Moment, in dem man vorher nachdenken will.
   const jeVersuch = knoten.actionCost ?? (h.neuAnfangen ? preis : 0);
+  // Vor dem ersten Orb will man den Plan sehen, mitten im Craft den nächsten Schritt.
+  const danachPerfect = h.orb.includes('Regal') && weg.some((s) => s.action.startsWith('Perfect Essence'));
+  const fehlende = sorten.filter((k) => k.mods.some((x) => !item.mods.some((m) => m.modId === x)));
+  const ganzerWeg = weg.length > 1 && (
+    <details className="ganzerweg" key={String(ort.length === 0)} open={ort.length === 0 && LEISTE === null}>
+      <summary>Alle Schritte, wenn es gut läuft ({weg.length})</summary>
+      <ol className="weg">
+        {weg.map((s, i) => {
+          const g = schrittFuer(eng, item.baseId, s.action, s.node.actionCost ?? 0);
+          return <li key={i}><b>{orbName(g, kategorie, essenzen)}{g.omen.length ? ` mit ${g.omen.join(' und ')}` : ''}</b><span>{s.changes.gained.length ? `soll bringen: ${s.changes.gained.map(kurzname).join(' und ')}` : 'macht Platz oder bereitet vor'}</span><em>{prozent(s.advance)}</em></li>;
+        })}
+      </ol>
+      {veredeln}
+    </details>
+  );
 
   return (
     <>
       <h1><span className="jetzt">{ort.length ? 'Als Nächstes' : 'Zuerst'}</span> {orb}</h1>
       {h.omen.length > 0 && <p className="omen">Vorher aktivieren: {h.omen.join(' und ')}</p>}
-      <p>{h.wie}</p>
+      <p>{h.wie}{danachPerfect ? ' Den braucht es hier: Die Perfect Essence danach geht nur auf ein seltenes Item, nicht auf ein blaues.' : ''}</p>
       <dl className="zahlen">
         <div><dt>Dieser Schritt</dt><dd>{kosten(jeVersuch, kurse)}</dd></div>
         <div><dt>Bringt dich näher</dt><dd>{haeufig(besser)}</dd></div>
@@ -734,6 +904,7 @@ function Ergebnis({ eng, item, offen, hatZiele, gewuenscht, plan, ort, weiter, z
       )}
       {balken}
       {schlechte.length > 0 && <p>Neu würfeln nur, wenn alle drei Angebote so ausgehen: {schlechte.join('; ')}.</p>}
+      {ganzerWeg}
       <h2>{knoten.keepsOne ? 'Nimm von den drei Angeboten das, was hier am weitesten oben steht' : 'Danach'}</h2>
       <ul className="ausgaenge">
         {kanten.slice(0, 7).map((k) => {
@@ -746,19 +917,11 @@ function Ergebnis({ eng, item, offen, hatZiele, gewuenscht, plan, ort, weiter, z
         })}
       </ul>
       <p className="leise">{h.neuAnfangen ? 'Kopier die neue Basis' : 'Kopier das Item wieder'} mit Strg+Alt+C, oder tipp oben an, was passiert ist.</p>
+      {h.orb.includes('Exalted') && fehlende.length > 0 && <p className="leise">Mit Omen of Catalysing Exaltation verbraucht der Exalted Orb die Qualität und trifft eher einen Mod der passenden Sorte, hier {fehlende.slice(0, 3).map((k) => k.name).join(' oder ')}. In den Zahlen oben steckt das nicht.</p>}
+      {plan.ohneForgemarks && !balken && <p className="leise">Gerechnet ohne Forgemarks, mit ihnen wird die Rechnung nicht fertig. Vielleicht geht es damit noch günstiger.{plan.stufe !== 'lang' && ort.length === 0 && <> <button type="button" className="textknopf" onClick={() => rechnen('lang')}>Mit Forgemarks länger rechnen, bis zu 10 Minuten</button></>}</p>}
+      {genau && ort.length > 0 && <p className="leise">Weg: genau dein Item, freie Plätze bleiben leer.</p>}
       {m.assumedOdds && <p className="leise">Die Chancen bei Desecration sind geschätzt, das Spiel veröffentlicht sie nicht.</p>}
       {ort.length > 0 && <button className="klein" onClick={zurueck}>Einen Schritt zurück</button>}
-      {weg.length > 1 && (
-        <details className="ganzerweg">
-          <summary>Der ganze Weg, wenn es gut läuft ({weg.length} Schritte)</summary>
-          <ol className="weg">
-            {weg.map((s, i) => {
-              const g = schrittFuer(eng, item.baseId, s.action, s.node.actionCost ?? 0);
-              return <li key={i}><b>{orbName(g, kategorie, essenzen)}{g.omen.length ? ` mit ${g.omen.join(' und ')}` : ''}</b><span>{s.changes.gained.length ? `soll bringen: ${s.changes.gained.map(kurzname).join(' und ')}` : 'macht Platz oder bereitet vor'}</span><em>{prozent(s.advance)}</em></li>;
-            })}
-          </ol>
-        </details>
-      )}
     </>
   );
 }

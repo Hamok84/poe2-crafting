@@ -147,6 +147,10 @@ export function buildLattice(p: McProblem, opts: MarkovOptions, fail: Refuse) {
       const cls = forge.classOf(tag);
       for (const base of enumerateStates(n, side, desecratable, ['rare'], conflicts, undefined, cls.limits)) {
         const st = decodeState(base);
+        // LOKALE ÄNDERUNG gegenüber POE2 HTC (23.12.2026): Die Nebenergebnisse einer Perfect Essence
+        // (`obstacle`) sind nie blockiert. Ohne diese Zeile bricht jeder Amulett-Wunsch mit „increased
+        // Strength/Dexterity/Intelligence“ mit „not in the lattice“ ab.
+        if (list.some((t, i) => t.obstacle && t.mods[0]!.mod.source === 'perfect_essence' && (st.blocked & bit(i)) !== 0)) continue;
         if ((st.present & tag.fp) !== tag.fp || (st.blocked & tag.fp) !== 0) continue;
         const key = forgedKey(base, tag);
         const s: McState = { ...st, forge: tag };

@@ -1,5 +1,5 @@
 import { kosten, kurzname, type Kurse } from './deutsch.ts';
-import type { Start, Weg } from './start.ts';
+import type { Arten, Start, Weg } from './start.ts';
 
 export type Einheit = 'divine' | 'exalted';
 export interface Preiseingabe { readonly wert: string; readonly einheit: Einheit }
@@ -9,10 +9,11 @@ export const startName = (s: Start, text: (modId: string) => string): string =>
   `${s.seltenheit === 'magic' ? 'Blau' : 'Selten'} mit ${s.ziele.map((z) => `${kurzname(text(z.modId))} T${z.tier}${z.tier === 1 ? '' : '+'}`).join(' und ')}`;
 
 /** Vergleicht die Anfänge: weiße Basis, gekaufte Basis mit fertigen Mods, fertiges Item. */
-export function Startwahl({ liste, abWeiss, wege, eingaben, setzen, anfangen, link, text, kurse }: {
+export function Startwahl({ liste, abWeiss, wege, eingaben, setzen, anfangen, link, text, kurse, desecration, arten, setzeArten }: {
   liste: readonly Start[]; abWeiss: number; wege: readonly Weg[]; eingaben: Readonly<Record<string, Preiseingabe>>;
   setzen: (id: string, p: Preiseingabe) => void; anfangen: (s: Start) => void;
-  link: (s: Start) => { url: string; ungenau: boolean } | null; text: (modId: string) => string; kurse: Kurse | undefined;
+  link: (s: Start) => { url: string; ungenau: boolean } | null; text: (modId: string) => string; kurse: Kurse | undefined; /** Der Weg braucht den einen Desecration-Platz selbst. */ desecration: boolean;
+  arten: Arten; setzeArten: (a: Arten) => void;
 }) {
   const erste = liste[0];
   if (!erste) {
@@ -33,6 +34,11 @@ export function Startwahl({ liste, abWeiss, wege, eingaben, setzen, anfangen, li
             {bester.art === 'weiss' ? 'Weiße Basis' : bester.art === 'fertig' ? 'Das fertige Item kaufen' : startName(bester.start!, text)}: zusammen rund {kosten(bester.gesamt, kurse)}, {kosten(vorsprung, kurse)} weniger als der zweitbeste Weg.
           </p>
         : <p>Ab weißer Basis kostet der Craft im Schnitt {kosten(abWeiss, kurse)}. Such eine dieser Basen im Handel und trag ihren Preis ein, dann steht hier der günstigste Weg.</p>}
+      <fieldset className="arten">
+        <legend>Im Handel auch Basen zeigen mit</legend>
+        <label><input type="checkbox" checked={arten.desecrated} onChange={(e) => setzeArten({ ...arten, desecrated: e.target.checked })} />Desecrated-Mods</label>
+        <label><input type="checkbox" checked={arten.fractured} onChange={(e) => setzeArten({ ...arten, fractured: e.target.checked })} />Fractured-Mods</label>
+      </fieldset>
       <ul>
         {liste.map((s) => {
           const e = eingaben[s.id] ?? { wert: '', einheit: 'exalted' as const };
@@ -53,6 +59,7 @@ export function Startwahl({ liste, abWeiss, wege, eingaben, setzen, anfangen, li
                 </select>
                 <button type="button" className={bester?.start?.id === s.id ? 'haupt' : 'klein'} onClick={() => anfangen(s)}>Damit anfangen</button>
               </div>
+              {desecration && s.seltenheit === 'rare' && <p className="leise">{arten.desecrated ? 'Achtung bei Basen mit Desecrated-Mod: Es geht nur einer, und den Platz braucht dieser Weg selbst.' : 'Nimm keine, auf der schon ein Desecrated-Mod sitzt. Es geht nur einer, und den braucht der Weg selbst.'}</p>}
               {suche?.ungenau && <p className="leise">Ein Mod lässt sich nicht genau suchen, sieh dir die Treffer an.</p>}
             </li>
           );
