@@ -128,7 +128,20 @@ progress::-moz-progress-bar { background: var(--gold); }
 .treffer small { color: var(--leise); }
 .einkauf { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--linie); display: grid; gap: 10px; }
 .einkauf li { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-top: 1px solid var(--linie); }
-.einkauf em { color: var(--leise); font-style: normal; white-space: nowrap; }
+.einkauf li span { display: grid; }
+.einkauf em { font-style: normal; white-space: nowrap; }
+.startwahl { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--linie); display: grid; gap: 10px; }
+.startwahl > p { max-width: 62ch; }
+.startwahl .urteil { font-weight: 600; font-size: 1.1rem; }
+.startwahl li { display: grid; gap: 8px; padding: 14px 0; border-top: 1px solid var(--linie); }
+.startwahl b, .gestartet b { font-weight: 600; overflow-wrap: anywhere; }
+.startwahl .magic, .gestartet .magic { color: var(--magisch); }
+.startwahl .rare, .gestartet .rare { color: var(--selten); }
+.startwahl strong { font-weight: 600; }
+.startwahl .gut { color: var(--gut); }
+.startwahl .schlecht { color: var(--schlecht); }
+.gestartet b { display: block; }
+.startwahl { scroll-margin-top: 12px; }
 .einkauf p { max-width: 62ch; }
 .zwischenstand { display: grid; gap: 4px; }
 .zwischenstand .halt { font-weight: 600; color: var(--schlecht); }
@@ -193,6 +206,8 @@ button.neben:disabled { opacity: .55; }
   .flaeche { grid-template-columns: minmax(0, 1fr); gap: 32px; padding: 20px 16px 48px; }
   .leer { min-height: 100dvh; align-content: end; padding: 20px 16px 24px; }
   .zahlen { grid-template-columns: 1fr 1fr; }
+  .startwahl .kaufzeile { display: grid; grid-template-columns: 1fr 1fr; }
+  .startwahl .kaufzeile > * { width: 100%; justify-content: center; }
   .zahlen div:nth-child(3) { grid-column: 1 / -1; }
   .rolle { padding: 20px 16px 24px; }
   .fragen footer { padding: 10px 16px 12px; }

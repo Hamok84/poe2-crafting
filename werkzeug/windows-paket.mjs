@@ -37,6 +37,7 @@ writeFileSync(join(INHALT, 'LIESMICH.txt'), `\ufeff${[
   '   das Spiel im randlosen Fenster (Windowed Fullscreen).',
   '4. Antippen, was noch drauf soll, und dem angezeigten Schritt folgen. Danach das Item wieder kopieren.', '',
   'Noch kein Item? "Wunsch-Item zusammenstellen" fragt Item, Basis und Mods ab und zeigt den Weg.',
+  '"Anfänge vergleichen" zeigt, wann sich eine gekaufte Basis mit fertigen Mods lohnt.',
   '"Charakter importieren" zeigt, welche Teile deiner Ausrüstung sich verbessern lassen.', '',
   'Beenden: das schwarze Fenster schließen. Löschen: den Ordner löschen, sonst bleibt nur der',
   'gespeicherte Stand der Seite im Browser.', '',

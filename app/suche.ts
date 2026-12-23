@@ -82,21 +82,34 @@ export function schrittFuer(eng: Engine, baseId: string, label: string, jeMal: n
   return h.omen.includes(ECHOES) && echoesAnteil(eng, baseId, label, jeMal) < 0.05 ? { ...h, omen: h.omen.filter((o) => o !== ECHOES) } : h;
 }
 
-export interface Posten { readonly name: string; readonly anzahl: number }
+/** `summe`: was dieser Posten je Craft kostet, in Exalted zum Marktpreis. */
+export interface Posten { readonly name: string; readonly anzahl: number; readonly summe: number }
 
 /** Was ein ganzer Craft im Schnitt verbraucht, aus den durchgewürfelten Crafts zusammengezählt. */
-export function einkauf(eng: Engine, baseId: string, replay: NonNullable<EngineMarkovResult['replay']>, essenzen: readonly string[], abWeiss: boolean): Posten[] {
-  const kategorie = eng.data.bases.get(baseId)?.category ?? '';
-  const summe = new Map<string, number>();
-  const dazu = (name: string, n: number): void => { summe.set(name, (summe.get(name) ?? 0) + n); };
-  if (abWeiss) dazu('Weiße Basis', 1);
+export function einkauf(eng: Engine, baseId: string, replay: NonNullable<EngineMarkovResult['replay']>, essenzen: readonly string[], basisPreis: number | null): Posten[] {
+  const basis = eng.data.bases.get(baseId);
+  const kategorie = basis?.category ?? '';
+  const omenPreise = basis ? pricesForBase(eng.prices, basis).omens : {};
+  const posten = new Map<string, { anzahl: number; summe: number }>();
+  const dazu = (name: string, n: number, geld: number): void => {
+    const p = posten.get(name) ?? { anzahl: 0, summe: 0 };
+    posten.set(name, { anzahl: p.anzahl + n, summe: p.summe + geld });
+  };
+  if (basisPreis !== null) dazu('Weiße Basis', 1, basisPreis);
   for (const z of replay.spendByMove) {
     const h = handgriff(z.label);
-    if (h.neuAnfangen) { dazu('Weiße Basis', z.count); continue; }
-    dazu(orbName(h, kategorie, essenzen), z.count);
-    for (const o of h.omen) dazu(o, o === ECHOES ? z.count * echoesAnteil(eng, baseId, z.label, z.spent / z.count) : z.count);
+    if (h.neuAnfangen) { dazu('Weiße Basis', z.count, z.spent); continue; }
+    // Der Kern nennt je Handgriff eine Summe. Die Omen gehen zum Marktpreis ab, der Rest ist der Orb.
+    let rest = z.spent;
+    for (const o of h.omen) {
+      const n = o === ECHOES ? z.count * echoesAnteil(eng, baseId, z.label, z.spent / z.count) : z.count;
+      const geld = Math.min(rest, n * (omenPreise[o.replaceAll(' ', '')] ?? 0));
+      rest -= geld;
+      dazu(o, n, geld);
+    }
+    dazu(orbName(h, kategorie, essenzen), z.count, rest);
   }
-  return [...summe].map(([name, anzahl]) => ({ name, anzahl })).filter((p) => p.anzahl >= 0.05).sort((a, b) => b.anzahl - a.anzahl);
+  return [...posten].map(([name, p]) => ({ name, ...p })).filter((p) => p.anzahl >= 0.05).sort((a, b) => b.summe - a.summe);
 }
 
 /** „etwa 4“, unter eins ehrlich als Vielleicht. */

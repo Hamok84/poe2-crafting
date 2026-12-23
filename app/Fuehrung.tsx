@@ -35,12 +35,14 @@ export function Basissuche({ eng, waehlen }: { eng: Engine; waehlen: (text: stri
   );
 }
 
-export function Einkaufsliste({ posten, streuung, kurse }: { posten: readonly Posten[]; streuung: readonly number[]; kurse: Kurse | undefined }) {
+/** Der geschätzte Preis des ganzen Crafts, Posten für Posten zum Marktpreis. */
+export function Einkaufsliste({ gesamt, posten, streuung, kurse, stand }: { gesamt: number; posten: readonly Posten[]; streuung: readonly number[]; kurse: Kurse | undefined; stand: string }) {
   const namen = posten.map((p) => p.name).filter((n) => n !== 'Weiße Basis');
   return (
     <section className="einkauf">
-      <h2>Das brauchst du im Schnitt</h2>
-      <ul>{posten.map((p) => <li key={p.name}><span>{p.name}</span><em>{stueck(p.anzahl)}</em></li>)}</ul>
+      <h2>Geschätzter Preis des Crafts: {kosten(gesamt, kurse)}</h2>
+      <p className="leise">{stand}</p>
+      <ul>{posten.map((p) => <li key={p.name}><span>{p.name}<small>{stueck(p.anzahl)}</small></span><em>{kosten(p.summe, kurse)}</em></li>)}</ul>
       <p>Die Hälfte der Crafts kostet weniger als {kosten(streuung[50]!, kurse)}, jeder zehnte mehr als {kosten(streuung[90]!, kurse)}. Kauf erst einen Teil, dann bleibt nichts übrig, wenn es schnell klappt.</p>
       {namen.length > 0 && (
         <div className="wege">

@@ -123,7 +123,7 @@ try {
   // Einkaufsliste: aus denselben gewürfelten Crafts, deren Mittel oben gegen die Rechnung geprüft ist.
   for (const [was, item, z] of [['weiß', weiss.item, [{ modId: tempo.id, tier: 3 }, { modId: kaelte.id, tier: 3 }]], ['selten', l.item, [...L.zieleAus(l.item), { modId: kaelte.id, tier: 3 }]]]) {
     const m = runSolve(eng, { ...L.auftrag(eng, item, z, 1, 'normal'), playOut: true }).markov;
-    const p = S.einkauf(eng, 'Boots_str', m.replay, [], was === 'weiß');
+    const p = S.einkauf(eng, 'Boots_str', m.replay, [], was === 'weiß' ? 1 : null);
     const summe = m.replay.spendByMove.reduce((s, x) => s + x.spent, 0);
     pruefe(`Einkaufsliste (${was})`, p.length > 0 && p.every((x) => !/Desecrate|unwanted|removes|Exalt \(|^(Exalt|Annul|Chaos)$/.test(x.name)) && Math.abs(summe / m.expectedCost - 1) < 0.1, p.map((x) => `${S.stueck(x.anzahl)} ${x.name}`).join(', '));
     if (was === 'selten') {
@@ -142,6 +142,36 @@ try {
     const aus = m.edges.map((k) => D.ausgang(m.nodes.find((n) => n.key === k.from), m.nodes.find((n) => n.key === k.to), k));
     pruefe(`Ausgänge lesbar (${was})`, aus.every((x) => x && !/undefined|NaN/.test(x)), `${aus.length} Ausgänge`);
   }
+
+  // ── Womit anfangen: ein blauer Ring mit zwei Wünschen gegen die weiße Basis ──
+  const W = await lade('app/start.ts');
+  const ringBasis = alle.find((x) => x.art === 'Rings');
+  const ring = L.liesItem(eng, S.basisText(ringBasis, 82)).item;
+  const ringPool = E.listMods(eng.data, ring.baseId);
+  const vom = (seite, muster) => ({ modId: ringPool[seite].find((m) => muster.test(m.text) && m.source === 'normal').id, tier: 3 });
+  const [leben, rfeuer, rkalt] = [vom('prefixes', /maximum Life/), vom('suffixes', /Fire Res/), vom('suffixes', /Cold Res/)];
+  const wunsch3 = [leben, rfeuer, rkalt];
+  const rm = loese(ring, wunsch3).m;
+  const ab = rm.expectedCost + 1;
+  const st = W.starts(rm.holdings, wunsch3, ab);
+  const blau = st.find((s) => s.seltenheit === 'magic' && s.ziele.length === 2 && s.ziele.includes(leben) && s.ziele.includes(rfeuer));
+  pruefe('Blauer Ring mit zwei Wünschen steht zur Wahl', !!blau && st[0].ziele.length === 2 && blau.wert > ab / 2, blau && `ab Weiß ${ab.toFixed(1)}, blau noch ${blau.rest.toFixed(1)}, lohnt bis ${blau.wert.toFixed(1)} Exalted, ${st.length} Zeilen`);
+  pruefe('Startliste nur aus gewählten Wünschen und lohnend', st.every((s) => s.wert >= 1 && s.ziele.length < 3 && s.ziele.every((z) => wunsch3.includes(z)) && (s.seltenheit === 'magic' || s.ziele.length > 2)));
+  // Unabhängig gerechnet: derselbe Ring als eigenes blaues Item, ohne den Plan ab Weiß.
+  const alsBlau = { ...ring, seltenheit: 'magic', mods: [{ ...leben, zeile: '', seite: 'prefix', fest: false, desecrated: false }, { ...rfeuer, zeile: '', seite: 'suffix', fest: false, desecrated: false }] };
+  const eigen = loese(alsBlau, wunsch3).m;
+  pruefe('Restkosten stimmen mit eigener Rechnung', Math.abs(eigen.expectedCost - blau.rest) / blau.rest < 0.02, `${blau.rest.toFixed(2)} gegen ${eigen.expectedCost.toFixed(2)}`);
+  const da = E.locateItem(eng, rm, L.alsItem(alsBlau));
+  pruefe('Gekaufter Ring wird im Plan wiedergefunden', da.ok && da.key === blau.ort && !!E.stepFor(eng, rm, blau.ort)?.nodes[0].action);
+  const w10 = W.wege(ab, st, (id) => (id === blau.id ? 10 : undefined), 40);
+  pruefe('Günstigster Weg kippt mit dem Preis', w10[0].start === blau && Math.abs(w10[0].gesamt - 10 - blau.rest) < 1e-9
+    && W.wege(ab, st, () => ab * 2, undefined)[0].art === 'weiss' && W.wege(ab, st, () => ab, 5)[0].art === 'fertig');
+  const sl = JSON.parse(new URL(W.startLink(eng, handel, ring, wunsch3, blau, 'Conquerors of Wraeclast').url).searchParams.get('q')).query;
+  pruefe('Handelssuche: blau, diese Basis, zwei Mods, Item-Level', sl.type === ringBasis.name && sl.filters.type_filters.filters.rarity.option === 'magic' && sl.stats[0].filters.length + sl.stats.length - 1 === 2 && sl.filters.type_filters.filters.ilvl.min > 1, `Item-Level ab ${sl.filters.type_filters.filters.ilvl.min}`);
+  const wurf = runSolve(eng, { ...L.auftrag(eng, ring, wunsch3, 1, 'normal'), playOut: true }).markov.replay;
+  const liste3 = S.einkauf(eng, ring.baseId, wurf, [], 1);
+  const summe3 = liste3.reduce((s, x) => s + x.summe, 0);
+  pruefe('Preisliste ergibt den Preis des Crafts', Math.abs(summe3 / ab - 1) < 0.1 && liste3.every((x) => x.summe >= 0), `${summe3.toFixed(1)} gegen ${ab.toFixed(1)}: ${liste3.slice(0, 4).map((x) => `${x.name} ${x.summe.toFixed(1)}`).join(', ')}`);
 
   // ── Fragebogen: jede Art führt zu Basen und Mods, und nichts Unmögliches wird angeboten ──
   const F = await lade('app/fragen.ts');

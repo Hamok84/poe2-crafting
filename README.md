@@ -14,6 +14,10 @@ Zeigt zu einem Item aus Path of Exile 2 den günstigsten Crafting-Weg, Schritt f
 
 Die Kosten sind Durchschnittswerte. Mit Pech wird es deutlich teurer. Bei teuren Zielen lohnt sich vorher der Blick in den Handel, die Seite verlinkt die passende Suche.
 
+## Selbst anfangen oder eine Basis kaufen
+
+Bei einer weißen Basis zeigt die Seite, wie viel eine gekaufte Basis mit fertigen Wunsch-Mods höchstens kosten darf, etwa ein blauer Ring mit zwei passenden Mods. Sie verlinkt die Handelssuche dafür. Trag den gefundenen Preis ein, dann steht der günstigste Anfang da. Der geschätzte Preis des Crafts nennt jeden Posten zum aktuellen Marktpreis von poe.ninja.
+
 ## Ohne Item anfangen
 
 „Wunsch-Item zusammenstellen“ fragt nacheinander Item, Verteidigung, Basis und Mods ab. Angeboten werden nur Mods, die auf die gewählte Basis passen, mit Suche auf Deutsch und Englisch. Danach steht der Weg ab der weißen Basis da.

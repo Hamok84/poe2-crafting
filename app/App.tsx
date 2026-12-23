@@ -10,6 +10,8 @@ import { Ausruestung } from './Ausruestung.tsx';
 import { ausSpiel, type Charakter, type SpielCharakter } from './charakter.ts';
 import { Fragebogen, type Frage } from './Fragebogen.tsx';
 import { Basissuche, Einkaufsliste, Kopieren, Zwischenstand } from './Fuehrung.tsx';
+import { Startwahl, startName, type Preiseingabe } from './Startwahl.tsx';
+import { startLink, starts, wege, type Start } from './start.ts';
 import { basisLink, einkauf, passt, schrittFuer, truhensuche, type Posten } from './suche.ts';
 import {
   alsItem, auftrag, erfuellt, essenzenZu, handelsLink, liesItem, modVon, schwach, startStufe, waehlbar, wenigerZiele, zieleAus,
@@ -17,7 +19,8 @@ import {
 } from './logik.ts';
 import { ausgang, grund, haeufig, handgriff, kosten, orbName, kostenMitGrenze, kurzname, prozent, SELTENHEIT, type Kurse } from './deutsch.ts';
 
-interface Plan { readonly signatur: string; readonly markov: EngineMarkovResult; readonly wege: EngineResult; readonly stufe: Stufe }
+/** `craft`: dieselbe Basis mit denselben Wünschen, egal ob das Item noch weiß ist. */
+interface Plan { readonly signatur: string; readonly craft: string; readonly abWeiss: boolean; readonly markov: EngineMarkovResult; readonly wege: EngineResult; readonly stufe: Stufe }
 type Lauf = { readonly art: 'ruht' } | { readonly art: 'rechnet'; readonly anteil: number; readonly stufe: Stufe } | { readonly art: 'fehler'; readonly text: string };
 
 /** Die öffentliche Fassung läuft ohne eigenen Server: Items kommen nur durch Einfügen herein. */
@@ -38,7 +41,7 @@ Item Level: 81
 
 const SPEICHER = 'poe2-crafting.v1';
 /** Der Preis des fertigen Items gilt nur für genau diese Wünsche. */
-interface Kauf { fuer: string; wert: string; einheit: 'divine' | 'exalted' }
+interface Kauf { fuer: string; wert: string; einheit: 'divine' | 'exalted'; /** Preise der Basen mit fertigen Mods. */ starts?: Record<string, Preiseingabe> }
 const LEER: Kauf = { fuer: '', wert: '', einheit: 'divine' };
 const kaufFuer = (item: GelesenesItem, ziele: readonly Ziel[]): string => JSON.stringify([item.baseId, ziele]);
 interface Wunsch { von: string; text: string; ziele: Ziel[]; gewuenscht: boolean; kauf?: Kauf; zeit: number }
@@ -61,6 +64,10 @@ const zahlAus = (s: string): number | undefined => {
 
 const signaturVon = (item: GelesenesItem, ziele: readonly Ziel[], basisPreis: number): string =>
   JSON.stringify([item.baseId, item.level, ziele, item.seltenheit === 'normal' ? basisPreis : 0]);
+const craftVon = (item: GelesenesItem, ziele: readonly Ziel[]): string => JSON.stringify([item.baseId, item.level, ziele]);
+/** Ein Plan ab Weiß gilt weiter, wenn aus der weißen Basis ein blaues oder seltenes Item geworden ist. */
+const gilt = (plan: Plan | null, item: GelesenesItem, ziele: readonly Ziel[], signatur: string): boolean =>
+  plan !== null && (plan.signatur === signatur || (plan.abWeiss && plan.markov.routes !== undefined && item.seltenheit !== 'normal' && plan.craft === craftVon(item, ziele)));
 
 export function App() {
   const [eng, setEng] = useState<Engine | null>(null);
@@ -80,6 +87,8 @@ export function App() {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [ort, setOrt] = useState<readonly string[]>([]);
   const [lauf, setLauf] = useState<Lauf>({ art: 'ruht' });
+  /** Die gekaufte Basis, mit der der Craft beginnt, statt mit einer weißen. */
+  const [start, setStart] = useState<Start | null>(null);
   const [auswahl, setAuswahl] = useState<Seite | null>(null);
   const [anhang, setAnhang] = useState<string | null>(null);
   const [verbunden, setVerbunden] = useState<'an' | 'aus' | 'ohne-ablage'>('aus');
@@ -100,8 +109,8 @@ export function App() {
   }, []);
 
   // ── Ein Item kommt herein, kopiert im Spiel oder von Hand eingefügt ────────
-  const jetzt = useRef({ item, ziele, plan, text, ort, basisPreis });
-  jetzt.current = { item, ziele, plan, text, ort, basisPreis };
+  const jetzt = useRef({ item, ziele, plan, text, ort, basisPreis, start });
+  jetzt.current = { item, ziele, plan, text, ort, basisPreis, start };
 
   /** Ein Schritt ist gemacht: seine Kosten zählen, und der Plan steht beim neuen Zustand. */
   const weiter = useCallback((nach: string | null) => {
@@ -112,7 +121,7 @@ export function App() {
     if (n?.action) setAusgaben((a) => [...a, n.actionCost ?? (handgriff(n.action!).neuAnfangen ? zahlAus(b) ?? 0 : 0)]);
     if (nach !== null) setOrt((x) => [...x, nach]);
   }, [eng]);
-  const zurueck = (): void => { setOrt((o) => o.slice(0, -1)); setAusgaben((a) => a.slice(0, -1)); };
+  const zurueck = (): void => { if (start && ort.length === 1 && ansicht() === 'start') { history.back(); return; } setOrt((o) => o.slice(0, -1)); setAusgaben((a) => a.slice(0, -1)); };
 
   const annehmen = useCallback((neu: string, alteZiele?: readonly Ziel[]) => {
     if (!eng) return;
@@ -135,7 +144,9 @@ export function App() {
       if (vorher.plan && !essence) {
         const wo = locateItem(eng, vorher.plan.markov, alsItem(l.item));
         if (wo.ok && wo.level === undefined) {
-          if (veraendert) weiter(wo.key);
+          // Die eben gekaufte Basis zu kopieren ist noch kein Schritt, sie steht nur genauer da als beim Aussuchen.
+          if (veraendert && vorher.start && vorher.ort.length === 1 && vorher.item?.seltenheit === 'normal') setOrt([wo.key]);
+          else if (veraendert) weiter(wo.key);
           setMeldung(null);
           return;
         }
@@ -275,7 +286,7 @@ export function App() {
       w.terminate();
       if (a.art !== 'fertig' || a.ergebnis.kind === 'method') return;
       const r = a.ergebnis.markov.replay;
-      if (r) setStreuung({ sig, posten: einkauf(eng, i.baseId, r, essenzenZu(eng, i, z), i.seltenheit === 'normal'), prozente: r.costPercentiles });
+      if (r) setStreuung({ sig, posten: einkauf(eng, i.baseId, r, essenzenZu(eng, i, z), i.seltenheit === 'normal' ? preis : null), prozente: r.costPercentiles });
     };
   }, [eng, preis]);
 
@@ -297,8 +308,9 @@ export function App() {
       const r = a.ergebnis;
       if (r.kind === 'method') return;
       const m = r.markov;
-      setPlan({ signatur: sig, markov: m, wege: r.kind === 'item' ? r.plan : r.result, stufe });
+      setPlan({ signatur: sig, craft: craftVon(i, z), abWeiss: i.seltenheit === 'normal', markov: m, wege: r.kind === 'item' ? r.plan : r.result, stufe });
       setOrt([]);
+      setStart(null);
       fertig({ art: 'ruht' });
       if (stufe === 'kurz' && (m.stoppedEarly || m.withoutBones || m.bound !== 'exact')) rechnen('normal');
       else if (m.routes) wuerfeln(i, z, sig);
@@ -306,7 +318,7 @@ export function App() {
   }, [eng, preis, wuerfeln]);
 
   useEffect(() => {
-    if (!item || plan?.signatur === signatur) return;
+    if (!item || gilt(plan, item, ziele, signatur)) return;
     arbeiter.current?.terminate();
     arbeiter.current = null;
     setLauf({ art: 'ruht' });
@@ -321,7 +333,9 @@ export function App() {
   // Die Zurück-Taste des Geräts schließt die Auswahl.
   const oeffnen = (s: Seite): void => { history.pushState({ auswahl: s }, ''); setAuswahl(s); };
   useEffect(() => {
-    const zurueck = (): void => { setAuswahl(null); setAnhang(null); setAusruestung(ansicht() === 'charakter'); setFrage(LEISTE === null ? frageJetzt() : null); };
+    const zurueck = (): void => {
+      if (jetzt.current.start && ansicht() !== 'start' && jetzt.current.ort.length <= 1) { setStart(null); setOrt([]); setAusgaben([]); }
+      setAuswahl(null); setAnhang(null); setAusruestung(ansicht() === 'charakter'); setFrage(LEISTE === null ? frageJetzt() : null); };
     addEventListener('popstate', zurueck);
     return () => removeEventListener('popstate', zurueck);
   }, []);
@@ -351,9 +365,41 @@ export function App() {
   const kaufpreis = kaufWert ? kaufWert * (kauf.einheit === 'divine' ? kurse?.divine ?? 0 : 1) || undefined : undefined;
   const kaufen = item && plan && offen.length > 0 && handel && basis.league && (
     <Kaufen {...handelsLink(eng, handel, item, ziele, basis.league)} wert={kauf.fuer === kaufFuer(item, ziele) ? kauf.wert : ''} einheit={kauf.einheit}
-      setzen={(wert, einheit) => setKauf({ fuer: kaufFuer(item, ziele), wert, einheit })} />
+      setzen={(wert, einheit) => setKauf({ fuer: kaufFuer(item, ziele), wert, einheit, starts: eingaben })} />
   );
-  const liste = streuung && streuung.sig === plan?.signatur && offen.length > 0 && <Einkaufsliste posten={streuung.posten} streuung={streuung.prozente} kurse={kurse} />;
+  const preisstand = `Marktpreise von poe.ninja, Stand ${basis.asOf ? new Date(basis.asOf).toLocaleDateString('de-DE') : 'unbekannt'}, ${basis.league ?? 'Liga unbekannt'}. Die weiße Basis zählt mit dem Preis, den du eingetragen hast.`;
+  const liste = streuung && streuung.sig === plan?.signatur && offen.length > 0 && !start && <Einkaufsliste gesamt={plan.markov.expectedCost + (plan.abWeiss ? preis : 0)} posten={streuung.posten} streuung={streuung.prozente} kurse={kurse} stand={preisstand} />;
+
+  // Lohnt eine Basis mit fertigen Mods? Der Plan ab Weiß kennt die Restkosten für jede davon schon.
+  const vergleichen = item?.seltenheit === 'normal' && plan?.abWeiss && plan.signatur === signatur && plan.markov.routes && lauf.art === 'ruht' && ort.length === 0 && ziele.length > 1;
+  const abWeiss = plan ? plan.markov.expectedCost + preis : 0;
+  const startliste = vergleichen ? starts(plan.markov.holdings, ziele, abWeiss) : [];
+  const eingaben = item && kauf.fuer === kaufFuer(item, ziele) ? kauf.starts ?? {} : {};
+  const inExalted = (p: Preiseingabe | undefined): number | undefined => {
+    const n = p && zahlAus(p.wert);
+    return n ? n * (p.einheit === 'divine' ? kurse?.divine ?? 0 : 1) || undefined : undefined;
+  };
+  const modText = (id: string): string => (item && modVon(eng, item, id)?.text) ?? id;
+  const mitStart = (s: Start): void => {
+    const p = inExalted(eingaben[s.id]);
+    history.pushState({ auswahl: 'start' }, '');
+    setStart(s);
+    setOrt([s.ort]);
+    setAusgaben(p === undefined ? [] : [p]);
+    scrollTo(0, 0);
+  };
+  const startwahl = item && vergleichen && (
+    <Startwahl liste={startliste} abWeiss={abWeiss} wege={wege(abWeiss, startliste, (id) => inExalted(eingaben[id]), kaufpreis)} eingaben={eingaben} kurse={kurse} text={modText} anfangen={mitStart}
+      link={(s) => (handel && basis.league ? startLink(eng, handel, item, ziele, s, basis.league) : null)}
+      setzen={(id, p) => setKauf({ ...(kauf.fuer === kaufFuer(item, ziele) ? kauf : LEER), fuer: kaufFuer(item, ziele), starts: { ...eingaben, [id]: p } })} />
+  );
+  const gestartet = !start && startwahl && startliste[0] ? (
+    <p className="vorab">Vor dem ersten Orb: Eine gekaufte Basis kann den Craft um bis zu {kosten(Math.max(...startliste.map((s) => s.wert)), kurse)} billiger machen.
+      {' '}<button type="button" className="textknopf" onClick={() => { const z = document.querySelector('.startwahl'); const d = z?.closest('details'); if (d) d.open = true; z?.scrollIntoView(); }}>Anfänge vergleichen</button>
+    </p>
+  ) : item && start && ort.length === 1 && item.seltenheit === 'normal' && (
+    <p className="gestartet"><b className={start.seltenheit}>{startName(start, modText)}</b> Kauf diese Basis und kopier sie im Spiel mit Strg+Alt+C. Sitzt noch etwas anderes darauf, passt sich der Weg an.</p>
+  );
   const ergebnis = item && (
     <Ergebnis eng={eng} item={item} offen={offen.length} hatZiele={ziele.length > 0} gewuenscht={gewuenscht} plan={plan} ort={ort} weiter={weiter} zurueck={zurueck} ausgaben={ausgaben} essenzen={essenzenZu(eng, item, ziele)}
       stand={(rest) => <Zwischenstand ausgaben={ausgaben} rest={rest} kauf={kaufpreis} kurse={kurse} neuZaehlen={() => setAusgaben([])} />} lauf={lauf} kurse={kurse}
@@ -381,8 +427,8 @@ export function App() {
         {!item && !meldung && <><h1>Kopier ein Item</h1><p>Maus über das Item, dann <kbd>Strg</kbd> <kbd>Alt</kbd> <kbd>C</kbd>.</p></>}
         {item && (
           <>
-            <section className="schritt" aria-live="polite">{ergebnis}</section>
-            {(liste || kaufen) && <details className="anderes"><summary>Einkaufsliste und Kaufpreis</summary>{liste}{kaufen}</details>}
+            <section className="schritt" aria-live="polite">{gestartet}{ergebnis}</section>
+            {(liste || kaufen || startwahl) && <details className="anderes"><summary>Preis und günstigster Anfang</summary>{startwahl}{liste}{kaufen}</details>}
             {/* Solange nichts gewünscht ist, sind die Wünsche der nächste Handgriff, danach nur noch Beiwerk. */}
             <details className="anderes" key={String(offen.length > 0 || gewuenscht)} open={offen.length === 0 && !gewuenscht}>
               <summary>{item.name}: Wünsche ansehen und ändern</summary>
@@ -422,7 +468,9 @@ export function App() {
       <main id="craft" className="flaeche">
         <section className="schritt" aria-live="polite">
           {meldung && <p className="warnung" role="alert">{meldung}</p>}
+          {gestartet}
           {ergebnis}
+          {startwahl}
           {liste}
           {kaufen}
         </section>
