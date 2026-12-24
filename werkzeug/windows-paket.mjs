@@ -44,7 +44,7 @@ writeFileSync(join(INHALT, 'LIESMICH.txt'), `\ufeff${[
   'Das Programm liest die Zwischenablage nur, solange Path of Exile 2 im Vordergrund ist, und schickt',
   'nichts ans Spiel. Ist Path of Building für PoE 2 installiert, liest es den dort zuletzt importierten',
   'Charakter mit, nie die Anmeldung. Er bleibt auf diesem PC im Ordner "lauf".',
-  'Ins Internet geht es nur, um stündlich die Preisliste von GitHub zu holen.',
+  'Ins Internet geht es nur, um stündlich Preise von GitHub und poe.ninja zu holen.',
   'Kein Werkzeug von Dritten kann versprechen, dass Grinding Gear Games es duldet.', '',
   'Rechenkern: POE2 HTC, https://github.com/Dboire9/POE2_HTC',
   'Quelltext: https://github.com/Hamok84/poe2-crafting',

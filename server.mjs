@@ -64,7 +64,7 @@ async function zusatzAuffrischen() {
     zusatzFehler = null;
   } catch (e) {
     zusatzFehler = String(e.message ?? e);
-    console.error(`Zusatzpreise nicht erneuert, es gelten die vom ${zusatz.asOf ?? 'letzten Mal'}: ${zusatzFehler}`);
+    console.error(`Zusatzpreise nicht erneuert, es gelten die vom ${zusatz.geholt ?? 'letzten Mal'}: ${zusatzFehler}`);
   }
 }
 const auffrischen = async () => { await preiseHolen(); await zusatzAuffrischen(); };
@@ -203,7 +203,7 @@ createServer(async (req, res) => {
   }
   if (pfad === '/stand') {
     res.writeHead(200, { 'content-type': ARTEN['.json'], 'cache-control': 'no-store' })
-      .end(JSON.stringify({ ok: true, preiseGeholt, preiseFehler, ablageBereit, empfangen, offeneSeiten: hoerer.size }));
+      .end(JSON.stringify({ ok: true, preiseGeholt, preiseFehler, ablageBereit, empfangen, offeneSeiten: hoerer.size, zusatzGeholt: zusatz.geholt, zusatzFehler }));
     return;
   }
   if (pfad === '/charaktere') {

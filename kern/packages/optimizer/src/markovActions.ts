@@ -250,7 +250,7 @@ export const CHAOS_FLOOR: Record<ExaltStrength, number> = { base: 0, greater: 35
 
 /**
  * Omen of Catalysing Exaltation bei 20 % Qualität: so viel schwerer wiegen Mods des passenden Merkmals.
- * GESCHÄTZT aus Versuchen der Community (1 + 0,2 je Prozent), das Spiel nennt keine Zahl. Quelle in daten/methoden.json.
+ * GESCHÄTZT nach der Formel von Craft of Exile (1 + 0,2 je Prozent), das Spiel nennt keine Zahl. Quelle in daten/methoden.json.
  */
 export const QUALITAET_FAKTOR = 5;
 const verstaerkte = new WeakMap<PatchData, Map<string, PatchData>>();
