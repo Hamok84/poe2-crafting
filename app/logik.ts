@@ -165,8 +165,14 @@ export const alsGenau = (x: unknown): Genau => (x === true || x === 'prefix' || 
 export const zuViel = (item: GelesenesItem, ziele: readonly Ziel[], genau: Genau = true): number =>
   item.mods.filter((m) => genau !== false && (genau === true || m.seite === genau) && !m.fest && !ziele.some((z) => z.modId === m.modId)).length;
 
-/** `genau`: Am Ende steht nichts drauf, was niemand gewünscht hat. Sonst darf auf freien Plätzen stehen, was will. */
-export function auftrag(eng: Engine, item: GelesenesItem, ziele: readonly Ziel[], basisPreis: number, stufe: Stufe, genau: Genau = false): SolveRequest {
+/** Sitzt ein Mod unveränderbar fest? So ein Item entsteht nie aus dem Plan ab Weiß. */
+export const hatFesten = (item: GelesenesItem): boolean => item.mods.some((m) => m.fest);
+
+/**
+ * `genau`: Am Ende steht nichts drauf, was niemand gewünscht hat. Sonst darf auf freien Plätzen stehen, was will.
+ * `ersatz`: Was dasselbe Item noch einmal kostet. Ohne Angabe ist es das einzige und wird nie aufgegeben.
+ */
+export function auftrag(eng: Engine, item: GelesenesItem, ziele: readonly Ziel[], basisPreis: number, stufe: Stufe, genau: Genau = false, ersatz?: number): SolveRequest {
   const fest = (s: Seite): number => item.mods.filter((m) => m.fest && m.seite === s && !ziele.some((z) => z.modId === m.modId)).length;
   const frei = freiePlaetze(eng, item, ziele);
   const spare = {
@@ -176,7 +182,7 @@ export function auftrag(eng: Engine, item: GelesenesItem, ziele: readonly Ziel[]
   const gemeinsam = { targets: alsZiele(ziele), spare, effort: STUFEN[stufe] };
   return item.seltenheit === 'normal'
     ? { kind: 'lab', from: { baseId: item.baseId, level: item.level }, baseCost: basisPreis, ...gemeinsam }
-    : { kind: 'item', item: alsItem(item), ...gemeinsam };
+    : { kind: 'item', item: alsItem(item), ...(ersatz === undefined ? {} : { another: ersatz }), ...gemeinsam };
 }
 
 /** Handelssuche nach dem fertigen Item: die Gegenprobe, ob Kaufen billiger ist. */

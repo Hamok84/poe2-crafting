@@ -7,6 +7,7 @@
 // The UI-shaped types live in ./engineTypes.ts and the presentation/mapping helpers in ./engineMap.ts;
 // this file is the thin public API (data loading + the list/compute/currency calls the UI imports).
 
+import { modWords } from './modWords.ts';
 import { indexPatch, type BasesFile, type ModsFile } from '../../packages/engine/src/indexPatch.ts';
 import { resolveMod } from '../../packages/engine/src/pool.ts';
 import { assumedWeightsFor } from '../../packages/engine/src/assumedWeights.ts';
@@ -26,6 +27,7 @@ import {
   cheapestEssenceLevel, currencyKey, essenceLevelOf, indexPrices, pricesForBase, stepAvailable, stepCost, stepIsPriced,
   type CurrencyPolicy, type PricedStep, type Prices, type PricesFile,
 } from '../../packages/optimizer/src/cost.ts';
+import { withOwnPrices, type OwnPrices } from '../../packages/optimizer/src/ownPrices.ts';
 import { atStrength } from '../../packages/optimizer/src/levers.ts';
 import { forgemarkRows } from './forgemarkRows.ts';
 import { desecrationRows } from './desecrationRows.ts';
@@ -59,6 +61,7 @@ import {
   prettyName, toEngineMod, toTierTargets, toAltTargets, buildItemState, addBlockedReason, removeBlockedReason, withoutMod,
   mapFrontier, mapAlternatives, mapMarkov, mapRoute, rollLabel,
 } from './engineMap.ts';
+import { fetchLiveSheet, newerSheet, setLoadedSheet, withinGrace } from './livePrices.ts';
 
 // Fetched as URLs (Vite copies them to /assets) rather than imported as modules, so the big JSON is
 // lazily loaded and never inflates the main bundle or the TS type-checker.
@@ -95,7 +98,19 @@ export type {
 
 // ── Data loading (memoized) ──────────────────────────────────────────────────
 
-export interface Engine { data: PatchData; prices: Prices; }
+export interface Engine {
+  data: PatchData; prices: Prices;
+  /** The sheet as the market has it, when `prices` holds some of the player's own (`pricedWith`). */
+  market?: Prices;
+}
+
+/** The engine on the player's own prices where they typed one, and the market's everywhere else. */
+export function pricedWith(eng: Engine, own: OwnPrices | undefined): Engine {
+  const market = eng.market ?? eng.prices;
+  const prices = withOwnPrices(market, own);
+  return prices === market ? (eng.market ? { data: eng.data, prices: market } : eng) : { ...eng, prices, market };
+}
+
 let cache: Promise<Engine> | null = null;
 
 /**
@@ -105,7 +120,7 @@ let cache: Promise<Engine> | null = null;
  * is the plain-text page "The page could not be found". That surfaced in the issue tracker as
  * `Unexpected token 'T', "The page c"... is not valid JSON` — true, and useless: it names neither the
  * file nor the 404, which is the whole story. The usual cause is a tab older than the live site: these
- * URLs are content-hashed and the hourly price refresh replaces `prices.json`, so a tab opened before it
+ * URLs are content-hashed and a deploy with new prices replaces `prices.json`, so a tab opened before it
  * asks for a file the new deployment no longer has. `engineClient` recognises that case and tells the
  * player to reload; this makes sure every OTHER case at least says what failed.
  */
@@ -114,10 +129,12 @@ async function jsonOf<T>(res: Response, what: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-/** Load and index the patch snapshot once; subsequent calls reuse the same promise. */
-export function loadEngine(): Promise<Engine> {
-  if (!cache) {
-    cache = (async () => {
+let patchCache: Promise<PatchData> | null = null;
+
+/** The modifiers and bases, without prices: what the solve worker loads for itself. Loaded once. */
+export function loadPatchData(): Promise<PatchData> {
+  if (!patchCache) {
+    patchCache = (async () => {
       // `mods.json` is the biggest asset the app fetches and its download would otherwise not START
       // until this function runs —
       // after the JS bundle has been fetched and parsed. The build injects a tiny head script that
@@ -125,22 +142,39 @@ export function loadEngine(): Promise<Engine> {
       // vite.config.ts). Reusing that exact Promise is what makes it one request rather than two.
       // Absent (dev, tests, and the worker, which has no `window`) this is just a normal fetch.
       const warm = (globalThis as { __patchPreload?: { mods?: Promise<Response | null> } }).__patchPreload;
-      const modsRes = (await warm?.mods) ?? (await fetch(modsUrl));
-      // `Response.json()` is `any`, so without these the three files entered `indexPatch` /
+      // `Response.json()` is `any`, so without these the files entered `indexPatch` /
       // `indexPrices` unchecked — the one place a data refresh could change a shape and nothing would
       // complain until a probability came out wrong. Named here, at the boundary they cross.
-      const [mods, bases, prices] = await Promise.all([
-        jsonOf<ModsFile>(modsRes, 'the modifier data'),
+      const [mods, bases] = await Promise.all([
+        Promise.resolve(warm?.mods).then((r) => r ?? fetch(modsUrl)).then((r) => jsonOf<ModsFile>(r, 'the modifier data')),
         fetch(basesUrl).then((r) => jsonOf<BasesFile>(r, 'the base-item data')),
-        fetch(pricesUrl).then((r) => jsonOf<PricesFile>(r, 'the price sheet')),
       ]);
-      return { data: indexPatch(mods, bases), prices: indexPrices(prices) };
+      return indexPatch(mods, bases);
     })();
     // A FAILED load must not be memoised. It was: one dropped request left `cache` holding a rejected
     // promise for the life of the page, so every later Compute failed identically with no network
     // traffic at all. Forgetting it lets the next call try again, which is the right answer to a
     // transient failure and costs nothing when the failure is permanent.
-    cache.catch(() => { cache = null; });
+    patchCache.catch(() => { patchCache = null; });
+  }
+  return patchCache;
+}
+
+/** Load and index the patch snapshot and the newest price sheet once; later calls reuse the same promise. */
+export function loadEngine(): Promise<Engine> {
+  if (!cache) {
+    cache = (async () => {
+      const live = fetchLiveSheet();
+      const shipped = Promise.all([
+        loadPatchData(),
+        fetch(pricesUrl).then((r) => jsonOf<PricesFile>(r, 'the price sheet')),
+      ]);
+      const [[data, built], newest] = await Promise.all([shipped, withinGrace(live, shipped)]);
+      const sheet = newerSheet(built, newest);
+      setLoadedSheet(sheet);
+      return { data, prices: indexPrices(sheet) };
+    })();
+    cache.catch(() => { cache = null; }); // forgotten for the same reason as `patchCache`
   }
   return cache;
 }
@@ -162,6 +196,7 @@ export function priceBasis(eng: { prices: Prices }): EnginePriceBasis {
   return {
     estimated: m?.estimated ?? true, // absent provenance ⇒ assume estimated; never overclaim
     ...(m?.updated ?? m?.generated ? { asOf: m?.updated ?? m?.generated } : {}),
+    ...(m?.updatedAt ? { at: m.updatedAt } : {}),
     ...(m?.patch ? { patch: m.patch } : {}),
     ...(m?.unit ? { unit: m.unit } : {}),
     ...(m?.caveat ? { caveat: m.caveat } : {}),
@@ -296,7 +331,7 @@ export function optimize(
   const res = optimizePareto(data, prices, base, tiers, { ...opts, level });
   // A pool rune's weights are assumed, and weight is in the denominator of every weighted draw — so
   // the whole result is qualified, not the steps that happen to land one of its modifiers.
-  return mapFrontier(data, res, usesAssumedPool(opts.runes ?? []));
+  return mapFrontier(data, res, usesAssumedPool(opts.runes ?? []), pricesForBase(prices, base));
 }
 
 /**
@@ -309,12 +344,13 @@ export function optimizeItem(
   eng: Engine, item: ExistingItem, targets: readonly TargetInput[], opts: OptimizeParetoOptions = {},
 ): EngineResult {
   const { data, prices } = eng;
-  const res = optimizeFromItem(data, prices, buildItemState(data, item), toTierTargets(data, targets), opts);
-  return mapFrontier(data, res, usesAssumedPool(item.runes ?? []));
+  const start = buildItemState(data, item);
+  const res = optimizeFromItem(data, prices, start, toTierTargets(data, targets), opts);
+  return mapFrontier(data, res, usesAssumedPool(item.runes ?? []), pricesForBase(prices, start.base));
 }
 
 /**
- * The TRUE expected cost + optimal-policy graph for a from-item craft, from the MDP model (push-forward,
+ * The average cost + optimal-policy graph for a from-item craft, from the MDP model (push-forward,
  * no restart — see markovFromItem). Rollable, desecrated and BOTH essence grades go through it.
  *
  * There used to be a blanket `applicable: false` here for any regular-essence target, on the reasoning
@@ -561,7 +597,9 @@ export function currencyActions(
   // second copy of the pricing rule, which is the exact shape the D8 mispricing hid in. A row that
   // quotes a different number from the route that uses the same orb is worse than no row.
   const sheet = pricesForBase(prices, state.base);
-  const text = (id: string): string => data.mods.get(id)?.text ?? id;
+  const text = (id: string): string => modWords(data.mods.get(id)?.text ?? id);
+  /** "adds Cold damage to Attacks": a modifier that itself starts with "Adds" does not say it twice. */
+  const adds = (id: string): string => `adds ${text(id).replace(/^Adds /, '')}`;
   const push = (
     step: PricedStep, label: string, detail: string, prob: number, reason?: string, extraCost = 0,
   ): void => {
@@ -608,12 +646,12 @@ export function currencyActions(
       removeBlockedReason(data, state, gone) ?? addBlockedReason(data, withoutMod(state, gone), add);
     if (state.rarity === 'rare') {
       const p = exaltProbability(data, state, addModId);
-      const exalt = `adds ${text(addModId)} to an open ${add.type}`;
+      const exalt = `${adds(addModId)} to an open ${add.type}`;
       push({ currency: 'exalt' }, 'Exalted Orb', exalt, p, p > 0 ? undefined : reason());
       pushStrengths({ currency: 'exalt', add: addModId }, 'Exalted Orb', exalt);
       if (removeModId) {
         const c = chaosProbability(data, state, removeModId, addModId);
-        const swap = `removes ${text(removeModId)}, adds ${text(addModId)}`;
+        const swap = `removes ${text(removeModId)}, ${adds(addModId)}`;
         push({ currency: 'chaos' }, 'Chaos Orb', swap, c,
           c > 0 ? undefined : swapReason(removeModId));
         pushStrengths({ currency: 'chaos', add: addModId, remove: removeModId }, 'Chaos Orb', swap);
@@ -627,12 +665,12 @@ export function currencyActions(
       // `remove`, and without one there is no probability to state, only the trade to explain.
       if (add.source === 'perfect_essence') {
         const pick = picks(add);
-        const essence = pick > 1 ? `adds one of ${pick} attributes at random, in exchange for one mod at random`
-          : `adds ${text(addModId)} for certain, in exchange for one mod at random`;
+        const essence = pick > 1 ? `adds one of ${pick} attributes at random, in exchange for one modifier at random`
+          : `${adds(addModId)} for certain, in exchange for one modifier at random`;
         const aim = pick > 1 ? `odds it gives ${text(addModId)} and takes` : 'odds it’s';
         if (removeModId === undefined) {
           push({ currency: 'perfect-essence', add: addModId }, 'Perfect Essence', essence, 0,
-            'name a mod to sacrifice above and this shows the odds it takes that one');
+            'pick a modifier to remove and this shows the odds it takes that one');
         } else {
           for (const [omen, label, note] of [
             [undefined, 'Perfect Essence', 'it takes any mod'],
@@ -644,18 +682,18 @@ export function currencyActions(
             if (omen !== undefined && !(prob > 0)) continue; // an omen for the side the mod isn't on
             const why = prob > 0 ? undefined : swapReason(removeModId);
             push(step, label, `${essence} — ${aim} ${text(removeModId)}, ${note}`, prob,
-              why === `the ${add.type} side is full` ? `${why} — pick a ${add.type} to sacrifice` : why);
+              why === `the ${add.type} side is full` ? `${why} — pick a ${add.type} to remove` : why);
           }
         }
       }
     }
     if (state.rarity === 'magic') {
       const a = augmentationProbability(data, state, addModId);
-      const augment = `adds ${text(addModId)} to the open ${add.type}`;
+      const augment = `${adds(addModId)} to the open ${add.type}`;
       push({ currency: 'augment' }, 'Orb of Augmentation', augment, a, a > 0 ? undefined : reason());
       pushStrengths({ currency: 'augment', add: addModId }, 'Orb of Augmentation', augment);
       const rg = regalProbability(data, state, addModId);
-      const regal = `upgrades to Rare, adds ${text(addModId)}`;
+      const regal = `upgrades to Rare, ${adds(addModId)}`;
       push({ currency: 'regal' }, 'Regal Orb', regal, rg,
         rg > 0 ? undefined : addBlockedReason(data, { ...state, rarity: 'rare' }, add));
       pushStrengths({ currency: 'regal', add: addModId }, 'Regal Orb', regal);
@@ -676,7 +714,7 @@ export function currencyActions(
   }
   if (removeModId) {
     const p = annulProbability(data, state, removeModId);
-    push({ currency: 'annul' }, 'Orb of Annulment', `removes one random mod — odds it’s ${text(removeModId)}`, p,
+    push({ currency: 'annul' }, 'Orb of Annulment', `removes one random modifier — odds it’s ${text(removeModId)}`, p,
       p > 0 ? undefined : removeBlockedReason(data, state, removeModId));
     // Omen of Light makes the Annulment remove the DESECRATED mod for certain (P=1) — the targeted-
     // removal lever. Only meaningful when the sacrifice is the mod a bone placed, ordinary ones included.
@@ -707,7 +745,7 @@ export function alternatives(
   const raw = data.bases.get(baseId);
   if (!raw) throw new Error(`Unknown base: ${baseId}`);
   const base = withRunes(raw, opts.runes ?? []);
-  return mapAlternatives(data, alternativesFromWhite(data, prices, base, toAltTargets(data, targets), budget, { ...opts, level }));
+  return mapAlternatives(data, alternativesFromWhite(data, prices, base, toAltTargets(data, targets), budget, { ...opts, level }), pricesForBase(prices, base));
 }
 
 /**
@@ -720,5 +758,5 @@ export function alternativesForItem(
 ): EngineAlternatives {
   const { data, prices } = eng;
   const start = buildItemState(data, item);
-  return mapAlternatives(data, alternativesFromItem(data, prices, start, toAltTargets(data, targets), budget, opts));
+  return mapAlternatives(data, alternativesFromItem(data, prices, start, toAltTargets(data, targets), budget, opts), pricesForBase(prices, start.base));
 }

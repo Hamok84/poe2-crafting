@@ -3,12 +3,14 @@
 // single state exists. Split out of markovFromItem.ts unchanged (2026-11-12); see that file's header.
 
 import type { ItemBase, ItemState, PatchData } from '../../engine/src/types.ts';
+import { FORGEMARK_MAX_LEVEL } from '../../engine/src/types.ts';
 import { excluded, familiesOf, modTierWeight, resolveMod } from '../../engine/src/pool.ts';
 import { carvedInReach, essenceRivals, forgemarkMaterialFor, isEssenceMod } from '../../engine/src/probability.ts';
 import { limitsOf } from '../../engine/src/item.ts';
 import type { Prices } from './cost.ts';
 import { pricesForBase } from './cost.ts';
 import { cheapestRemover, removerSides } from './removerPick.ts';
+import { essenceFillers } from './essenceFillers.ts';
 import { FORGEMARK_GRADES } from './markovForgemark.ts';
 import type { TierTarget } from './optimize.ts';
 import { NO_SPARE, slotIndexGroups } from './slots.ts';
@@ -135,6 +137,8 @@ export function resolveProblem(
   // Perfect Essence, which eats one existing mod as it adds), and regular-essence mods (forced on by an
   // Essence, which converts Magic → Rare and removes nothing). The last of those needs a MAGIC item,
   // which the state has been able to represent since it gained a rarity axis.
+  // A mod that lands fractured (`Mod.fractures`) is `fractured` from the outset: a state holds it only once its
+  // essence has placed it, and from then on nothing removes it. No class of its own, unlike a reveal's.
   const cands: ResolvedCandidate[] = [];
   for (const t of targets) {
     const mod = resolveMod(data, t.modId);
@@ -164,18 +168,18 @@ export function resolveProblem(
       if (!inPool) return fail(`${t.modId} isn't in ${start.base.id}'s essence pool`);
     }
     cands.push({
-      mod, minIndex: t.minTierIndex ?? 0, fractured: fracturedIds.has(mod.id), ...(t.essenceTwin ? { twin: true as const } : {}),
+      mod, minIndex: t.minTierIndex ?? 0, fractured: fracturedIds.has(mod.id) || mod.fractures === true, ...(t.essenceTwin ? { twin: true as const } : {}),
     });
   }
   // Is Desecration in play at all — see `boneRole`.
   // …and never with a locked bone-placed mod on board (above): the craft then runs without bones.
   const desecratable = bones !== undefined && lockedCarved === undefined;
   // Is a Forgemark in play (markovForgemark.ts): the base takes one (Iron, Hide or Gold), the sheet prices
-  // a grade the player has, and the item holds no fractured mod — a Forgemark refuses one, and a held one
+  // a grade the player has and the item's level allows, and the item holds no fractured mod — a Forgemark refuses one, and a held one
   // is never removed. Absent, the lattice is exactly what it was.
   const forgemarkGrades = opts.forgemarks === false || fracturedIds.size > 0
     || forgemarkMaterialFor(start.base.category) === undefined ? []
-    : FORGEMARK_GRADES.filter((g) => prices.currency[g.key] !== undefined && !opts.policy?.excluded.has(g.key))
+    : FORGEMARK_GRADES.filter((g) => start.level <= FORGEMARK_MAX_LEVEL[g.strength] && prices.currency[g.key] !== undefined && !opts.policy?.excluded.has(g.key))
       .map((g) => g.strength);
   /*
    * ESSENCE TWINS are offered, not asked for (essenceTwins.ts). Each costs a position, and a craft whose
@@ -434,6 +438,8 @@ export function resolveProblem(
       && (canonical ? canonical(present, blocked) : true);
 
   const s0 = classifyStart(data, start, list, idxOf, siblings.blocks);
+  /** What finished means for this craft — the one rule the lattice, the replay and a player's method all read. */
+  const isGoal = (s: McState): boolean => isAccepting(s, slotMasks, spare, siblings.obstacles, opts.magicCounts === true);
 
   /**
    * A regular Essence needs a MAGIC item, so a held Rare can never apply one.
@@ -481,9 +487,9 @@ export function resolveProblem(
    * rendered "≥ 0 ex" under the heading `True expected cost`. The step planner beside it has always
    * short-circuited this (`fromItem.ts`, the `steps: []` frontier) — only the MDP did the work.
    *
-   * `isAccepting` is the same predicate `goalKeys` is built from below — same `spare` and all — so this
-   * cannot disagree with the solver about what "finished" means: every slot met, Rare, and no more junk
-   * than the free slots allow.
+   * `isGoal` is the same predicate `goalKeys` is built from below, so this cannot disagree with the solver about
+   * what "finished" means: every slot met, Rare (or Magic, with `magicCounts`), and no more junk than the free
+   * slots allow.
    *
    * The node is built exactly as the graph BFS builds one, from `s0` rather than from constants. That
    * mattered before as a way to keep one construction instead of two that could drift apart, and it
@@ -492,7 +498,7 @@ export function resolveProblem(
    * is nothing to walk: no edges, and an empty policy (which is also what a test can assert on to
    * prove the lattice was never built, without timing anything).
    */
-  if (isAccepting(s0, slotMasks, spare, siblings.obstacles)) {
+  if (isGoal(s0)) {
     return answered({
       expectedCost: fillCostOf(s0),
       feasible: true,
@@ -538,11 +544,18 @@ export function resolveProblem(
     baseLimits: { prefixes: baseLimits.prefixes, suffixes: baseLimits.suffixes },
   };
 
+  const fillers = opts.essenceFillers === false || start.rarity === 'rare' ? undefined : essenceFillers({
+    data, prices, policy: opts.policy, level, pool: pools.essence, spare, isGoal,
+    targets: list.flatMap((t) => t.mods.map((m) => m.mod)),
+    // A second crafted mod can only come from a target's own Essence or from the remover's Alloy.
+    anywhere: remover === undefined && !list.some((t) => t.twin === true || isEssenceMod(representative(t))),
+  });
+
   return {
-    remover,
+    remover, fillers,
     data, start, prices, level, baseLimits, limits, spare, pools, locked, list, n, slots, slotMasks, siblings,
     idsOf, desecratedBit, conflicts, idxOf, side, exaltPrice, fillCostOf, classes, encode, onlyCanonical, s0,
-    restartKey, desecratable,
+    restartKey, isGoal, desecratable,
     // Not where positions are interchangeable: a mark names a position, and the canonical spelling of a
     // state may hold a different one than the real item (markovSymmetry.ts) — the replay could not follow.
     forgemarkGrades: encode === encodeState ? forgemarkGrades : [],

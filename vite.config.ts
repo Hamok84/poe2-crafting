@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 
 const patch = resolve(import.meta.dirname, 'kern/data/patches/1.0.0');
 // `vite build --mode oeffentlich` baut die Fassung ohne eigenen Server.
-const QUELLE = 'https://raw.githubusercontent.com/Dboire9/POE2_HTC/HEAD/data/patches/1.0.0/prices.json';
+const QUELLE = 'https://raw.githubusercontent.com/Dboire9/POE2_HTC/prices/prices.json';
 
 /**
  * Der Kern lädt seine Preise über eine Bau-Adresse. Am eigenen PC zeigt sie auf

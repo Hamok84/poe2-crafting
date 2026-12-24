@@ -248,6 +248,11 @@ export interface MarkovOptions {
    */
   readonly fullSideRules?: boolean;
   /**
+   * Let a regular Essence fill a free position (`spare`), its modifier being no target's (essenceFillers.ts,
+   * TODO 40). ON unless `false`, which is the model before 2026-12-22, kept for measuring it.
+   */
+  readonly essenceFillers?: boolean;
+  /**
    * Play the Omen of Whittling (`ActionSpaceParams.whittling`, TODO 12b): OFF unless `true` (it fails the
    * replay, docs/validation.md 2026-11-22), and then offered only
    * where the sheet prices the omen and the player has not excluded it. `'ceiling'` swaps it for the
@@ -303,6 +308,12 @@ export interface MarkovOptions {
    * what an action can do. Absent ⇒ `NO_SPARE`, which is the goal set this solver has always had.
    */
   readonly spare?: Spare;
+  /**
+   * A Magic item that holds every wanted modifier counts as finished, where only a Rare does otherwise. The app
+   * asks for it unless the player wants a Rare (2026-12-22): a craft of one prefix and one suffix was sent on
+   * through a Regal, and an unwanted modifier to clear, for nothing the player had asked for.
+   */
+  readonly magicCounts?: boolean;
   /**
    * A finished item still has its empty slots filled, one Exalted Orb each. A Precursor Tablet is
    * always run with all four modifiers, so a craft that stops at two still has two Exalts to pay —

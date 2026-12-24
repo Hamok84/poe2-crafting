@@ -54,6 +54,12 @@ export interface Mod {
    */
   readonly alloy?: boolean;
   /**
+   * This mod lands FRACTURED: the essence that forces it says so (Essence of the Breach, *"a new guaranteed
+   * Fractured Crafted modifier"*, poe2db). Nothing ever removes it, and an item holding it takes no Forgemark.
+   * Such a mod arrives no other way, so a held one is fractured too, whether or not it was marked.
+   */
+  readonly fractures?: true;
+  /**
    * This modifier is unlocked by a socketed RUNE — the id of the one that offers it (`runes.ts`).
    *
    * Present only on mods from a `pools.rune` pool. Its `source` stays `'normal'`, and that is the
@@ -243,6 +249,12 @@ export const CURRENCY_FLOOR: Record<StrengthCurrency, Record<CurrencyTier, numbe
  * table: a Forgemark is not an orb, and a shared table is how Transmutation once took the Exalt's floors.
  */
 export const FORGEMARK_FLOOR: Record<CurrencyTier, number> = { base: 0, greater: 35, perfect: 50 };
+
+/**
+ * The highest item level a Forgemark's grade works on. The basic one stops at 64, as a Gnawed bone does; Greater and
+ * Perfect have no limit (the maintainer, 2026-12-23, with six guides; poe2db's item page does not show it).
+ */
+export const FORGEMARK_MAX_LEVEL: Record<CurrencyTier, number> = { base: 64, greater: Infinity, perfect: Infinity };
 
 /** Which Forgemark material a base takes — Iron, Hide or Gold (`FORGEMARK_BY_CATEGORY`, probability.ts). */
 export type ForgemarkMaterial = 'iron' | 'hide' | 'gold';

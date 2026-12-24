@@ -1,10 +1,12 @@
 // The Quick check's Forgemark rows: mark the mod to sacrifice, and the odds the reveal lands the mod to
 // add. Its own module so engine.ts's `currencyActions` stays the list of currencies, not their rules.
 
+import { modWords } from './modWords.ts';
 import type { ItemState, Mod, PatchData } from '../../packages/engine/src/types.ts';
 import type { PlanStep } from '../../packages/engine/src/plan.ts';
 import { stepProbability } from '../../packages/engine/src/plan.ts';
-import { FORGEMARK_MIN_MODS, forgemarkMaterialFor } from '../../packages/engine/src/probability.ts';
+import { FORGEMARK_MAX_LEVEL } from '../../packages/engine/src/types.ts';
+import { forgemarkMaterialFor } from '../../packages/engine/src/probability.ts';
 import { currencyKey, type Prices } from '../../packages/optimizer/src/cost.ts';
 import { addBlockedReason, forgemarkName } from './engineMap.ts';
 
@@ -30,17 +32,15 @@ export function forgemarkRows(
 ): ForgemarkRow[] {
   const material = forgemarkMaterialFor(state.base.category);
   if (material === undefined) return [];
-  const text = (id: string): string => data.mods.get(id)?.text ?? id;
+  const text = (id: string): string => modWords(data.mods.get(id)?.text ?? id);
   const placed = [...state.prefixes, ...state.suffixes];
   const marked = placed.find((p) => p.modId === remove);
-  const markedMod = data.mods.get(remove);
   const why = (): string => {
     if (state.rarity !== 'rare') return 'a Forgemark needs a Rare item';
-    if (placed.length < FORGEMARK_MIN_MODS) return `a Forgemark needs at least ${FORGEMARK_MIN_MODS} mods on the item`;
     if (placed.some((p) => p.fractured === true)) return 'the item already holds a fractured mod';
     if (marked === undefined) return `${text(remove)} isn’t on the item`;
-    if (marked.desecrated === true || markedMod?.source === 'desecrated') return 'a desecrated mod can’t be marked';
-    if (add.source !== 'normal') return 'a reveal only rolls ordinary mods';
+    if (add.source !== 'normal') return 'a reveal only rolls ordinary modifiers';
+    if (state.level > FORGEMARK_MAX_LEVEL.base) return `a basic Forgemark works up to item level ${FORGEMARK_MAX_LEVEL.base}`;
     return addBlockedReason(data, state, add);
   };
   const detail = `marks ${text(remove)}; the reveal aims for ${text(add.id)}, fractured`;

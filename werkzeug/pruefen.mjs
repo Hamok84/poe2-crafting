@@ -40,6 +40,7 @@ try {
   const E = await lade('kern/src/lib/engine.ts');
   const { runSolve } = await lade('kern/src/lib/solve.ts');
   const { mainLine } = await lade('kern/src/lib/policyPath.ts');
+  const P = await lade('kern/packages/optimizer/src/cost.ts');
   const eng = await E.loadEngine();
 
   const kopf = (seltenheit, namen, level = 81) => `Item Class: Boots\r\nRarity: ${seltenheit}\r\n${namen.join('\r\n')}\r\n--------\r\nItem Level: ${level}\r\n`;
@@ -203,8 +204,11 @@ try {
     if (was === 'selten') {
       const start = m.nodes.find((n) => n.isStart);
       const mit = 'Desecrate (Sinistral, Omen of Abyssal Echoes)';
+      // Aus der geltenden Preisliste, damit der Fall jede neue Liste übersteht: Knochen, Seitenomen und in vier von zehn Fällen Echoes.
+      const pr = P.pricesForBase(eng.prices, eng.data.bases.get('Boots_str'));
+      const vierzig = pr.currency.desecrate + pr.omens.OmenofSinistralNecromancy + 0.4 * pr.omens.OmenofAbyssalEchoes;
       pruefe('Echoes nur, wenn es gebraucht wird', /Echoes/.test(start.action) && S.schrittFuer(eng, 'Boots_str', start.action, start.actionCost).omen.length === 0 && !p.some((x) => /Echoes/.test(x.name))
-        && S.schrittFuer(eng, 'Boots_str', mit, 7.342 + 125.4 + 0.4 * 527.4).omen.length === 2 && Math.abs(S.echoesAnteil(eng, 'Boots_str', mit, 7.342 + 125.4 + 0.4 * 527.4) - 0.4) < 0.001, `${start.action}: Anteil ${S.echoesAnteil(eng, 'Boots_str', start.action, start.actionCost).toFixed(4)}`);
+        && S.schrittFuer(eng, 'Boots_str', mit, vierzig).omen.length === 2 && Math.abs(S.echoesAnteil(eng, 'Boots_str', mit, vierzig) - 0.4) < 0.001, `${start.action}: Anteil ${S.echoesAnteil(eng, 'Boots_str', start.action, start.actionCost).toFixed(4)}`);
     }
     pruefe(`Weiße Basis nur ab Weiß (${was})`, p.some((x) => x.name === 'Weiße Basis') === (was === 'weiß'));
     const such = S.truhensuche(p.map((x) => x.name).filter((n) => n !== 'Weiße Basis'));
@@ -263,6 +267,24 @@ try {
   const zuDritt = L.liesItem(eng, H.eigenText(eng, ring, wunsch3)).item;
   pruefe('Farbe folgt aus den Mods', beschrieben.seltenheit === 'magic' && zuDritt.seltenheit === 'rare' && zuDritt.mods.length === 3 && L.liesItem(eng, H.eigenText(eng, ring, [])).item.seltenheit === 'normal');
   pruefe('kopiertes Item gilt nicht als beschrieben', !H.vonHand(l.item));
+
+  // ── Fractured: Der markierte Mod kommt fest zurück, kein Weg nimmt ihn herunter, und Nachkaufen macht es nie teurer ──
+  const fests = [];
+  for (const m of FM.alleMods(eng, ring.baseId)) {
+    const r = L.liesItem(eng, H.eigenText(eng, ring, [{ modId: m.id, tier: m.tiers[0].display, fest: true }]));
+    if (!r.ok || r.item.seltenheit !== 'rare' || r.item.mods.length !== 1 || !r.item.mods[0].fest || !H.vonHand(r.item)) fests.push(m.id);
+  }
+  pruefe('jeder Mod kommt als „fractured“ fest zurück', fests.length === 0, fests.slice(0, 5).join(', '));
+  const festesItem = L.liesItem(eng, H.eigenText(eng, ring, [{ ...leben, fest: true }, rfeuer])).item;
+  const losesItem = L.liesItem(eng, H.eigenText(eng, ring, [leben, rfeuer])).item;
+  const festPlan = (ersatz) => runSolve(eng, L.auftrag(eng, festesItem, wunsch3, 1, 'normal', false, ersatz)).markov;
+  const einzeln = festPlan(undefined);
+  const mitErsatz = festPlan(5);
+  const verloren = (m) => m.nodes.filter((n) => !n.present.some((p) => /maximum Life/.test(p.text)));
+  pruefe('Fractured Mod geht auf keinem Schritt verloren', !!einzeln.routes && einzeln.nodes.length > 1 && verloren(einzeln).length === 0 && verloren(mitErsatz).length === 0, `${einzeln.nodes.length} Zustände`);
+  const losePlan = runSolve(eng, L.auftrag(eng, { ...losesItem, seltenheit: 'rare' }, wunsch3, 1, 'normal')).markov;
+  pruefe('Fractured macht das Craften billiger als derselbe lose Mod', einzeln.expectedCost < losePlan.expectedCost, `${einzeln.expectedCost.toFixed(1)} gegen ${losePlan.expectedCost.toFixed(1)} Exalted`);
+  pruefe('Nachkaufbar ist nie teurer als einmalig', !!mitErsatz.routes && mitErsatz.expectedCost <= einzeln.expectedCost * 1.001, `${mitErsatz.expectedCost.toFixed(1)} gegen ${einzeln.expectedCost.toFixed(1)}`);
   const nurRest = loese(beschrieben, wunsch3).m;
   pruefe('mit „schon drauf“ wird nur der Rest gerechnet', Math.abs(nurRest.expectedCost - blau.rest) / blau.rest < 0.02 && nurRest.expectedCost < ab / 2, `${nurRest.expectedCost.toFixed(1)} statt ${ab.toFixed(1)} Exalted ab Weiß`);
 

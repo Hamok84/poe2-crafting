@@ -45,14 +45,17 @@ export function handgriff(roh: string): Handgriff {
     const was = marke[2]!.split(' + ').map((x) => {
       const n = /^(any|\d+) unwanted (prefix|suffix)/.exec(x);
       if (n) return n[1] === 'any' ? `ein ${n[2] === 'prefix' ? 'Präfix' : 'Suffix'}, das du nicht brauchst` : `${n[1]} ${n[2] === 'prefix' ? 'Präfixe' : 'Suffixe'}, die du nicht brauchst`;
+      if (x === 'the desecrated mod') return 'den Mod aus der Desecration';
       const b = /^(\d+) blocking mods$/.exec(x);
       return b ? `die ${b[1]} Mods, die im Weg sind` : 'den Mod, der im Weg ist';
     });
     return { orb: marke[1]!, omen: [], wie: `Markier ${was.join(' und ')}, dann aufdecken. Das Markierte wird ersetzt, und was neu kommt, sitzt danach fest (fractured).` };
   }
+  const fuellt = / · fills the free (prefix|suffix|place)$/.exec(roh);
+  if (fuellt) return { orb: roh.slice(0, fuellt.index), omen: [], wie: `Macht das magische Item selten. Der Mod der Essence ist keiner deiner Wünsche, er füllt nur ${fuellt[1] === 'prefix' ? 'das freie Präfix' : fuellt[1] === 'suffix' ? 'das freie Suffix' : 'den freien Platz'}, weil das billiger ist als ein Regal Orb.` };
   const aktion = roh;
   if (aktion === START_OVER) {
-    return { orb: 'Neue Basis nehmen', omen: [], wie: 'Weitermachen wäre teurer, als mit einer weißen Basis neu anzufangen.', neuAnfangen: true };
+    return { orb: 'Neue Basis nehmen', omen: [], wie: 'Weitermachen wäre teurer, als mit einer neuen Basis noch einmal anzufangen.', neuAnfangen: true };
   }
   if (aktion === 'Chaos + Omen of Whittling') {
     return { orb: 'Chaos Orb', omen: ['Omen of Whittling'], wie: 'Tauscht den Mod mit der niedrigsten Stufe aus.' };

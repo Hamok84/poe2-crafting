@@ -47,6 +47,8 @@ export interface LabState {
   readonly runes: readonly string[];
   /** Positions on the finished item the player doesn't care about, per side (`Spare`). */
   readonly spare: Spare;
+  /** The player wants a Rare even where every modifier fits on a Magic item (`magicCounts` in solve.ts). */
+  readonly rareOnly: boolean;
 }
 
 export interface ItemTabState {
@@ -61,6 +63,10 @@ export interface ItemTabState {
   readonly runes: readonly string[];
   /** Positions on the finished item the player doesn't care about, per side (`Spare`). */
   readonly spare: Spare;
+  /** The player wants a Rare even where every modifier fits on a Magic item (`magicCounts` in solve.ts). */
+  readonly rareOnly: boolean;
+  /** What another item like this one costs, as typed ("" = there is no other: the plan never gives it up). */
+  readonly another: string;
 }
 
 export interface Workspace {
@@ -74,11 +80,11 @@ export function defaultWorkspace(): Workspace {
     mode: 'plan',
     lab: {
       baseId: '', level: 82, targets: [], fractured: new Set(), pinned: new Set(), budget: '', baseCost: '',
-      runes: [], spare: NO_SPARE,
+      runes: [], spare: NO_SPARE, rareOnly: false,
     },
     item: {
-      baseId: '', level: 82, rarity: 'rare', prefixes: [], suffixes: [], subMode: 'check', target: [],
-      runes: [], spare: NO_SPARE,
+      baseId: '', level: 82, rarity: 'rare', prefixes: [], suffixes: [], subMode: 'plan', target: [],
+      runes: [], spare: NO_SPARE, rareOnly: false, another: '',
     },
   };
 }
@@ -165,6 +171,8 @@ interface Wire {
     readonly ru?: readonly string[];
     /** Free slots per side. Written only when the craft uses one — see `FORMAT_SPARE`. */
     readonly sp?: WireSpare;
+    /** "Must end as a Rare". Written only when on; a reader without it plans the craft on the default. */
+    readonly ro?: 1;
     /** Added after FORMAT 1 shipped, so links written before it simply lack the key — the decoder
      *  reads it as "" and the craft plans on the default. Bumping FORMAT would REJECT those links
      *  instead, which is a far worse trade for one optional field. */
@@ -176,6 +184,10 @@ interface Wire {
     readonly sm: 'c' | 'p'; readonly t: readonly WireTarget[];
     readonly ru?: readonly string[];
     readonly sp?: WireSpare;
+    /** "Must end as a Rare". Written only when on; a reader without it plans the craft on the default. */
+    readonly ro?: 1;
+    /** What another item like it costs, as typed. Written only when typed; a reader without it plans for the only one. */
+    readonly an?: string;
   };
 }
 
@@ -205,6 +217,7 @@ interface WireIn {
     readonly f: readonly string[]; readonly p: readonly string[]; readonly bg: unknown;
     readonly ru?: unknown;
     readonly sp?: unknown;
+    readonly ro?: unknown;
     readonly bc?: unknown;
   };
   readonly i: {
@@ -213,6 +226,8 @@ interface WireIn {
     readonly sm: 'c' | 'p'; readonly t: readonly WireTargetIn[];
     readonly ru?: unknown;
     readonly sp?: unknown;
+    readonly ro?: unknown;
+    readonly an?: unknown;
   };
 }
 
@@ -228,7 +243,7 @@ const clampLevel = (lv: unknown, fallback: number): number =>
   (typeof lv === 'number' && Number.isInteger(lv) && lv >= 1 && lv <= 100 ? lv : fallback);
 
 /**
- * A free-text numeric field from a link — `budget` and `baseCost` — held to the string its input
+ * A free-text numeric field from a link — `budget`, `baseCost` and `another` — held to the string its input
  * control produces.
  *
  * These fail differently from a bad SHAPE, which is why `decodeWorkspace`'s try/catch cannot cover
@@ -331,6 +346,7 @@ export function encodeWorkspace(ws: Workspace): string {
       bg: ws.lab.budget, bc: ws.lab.baseCost,
       ...(ws.lab.runes.length ? { ru: [...ws.lab.runes] } : {}),
       ...(labSpare ? { sp: labSpare } : {}),
+      ...(ws.lab.rareOnly ? { ro: 1 } : {}),
     },
     i: {
       b: ib, lv: ws.item.level, r: ws.item.rarity === 'magic' ? 'm' : 'r',
@@ -338,6 +354,8 @@ export function encodeWorkspace(ws: Workspace): string {
       sm: ws.item.subMode === 'plan' ? 'p' : 'c', t: t(ib, ws.item.target, itemSlots),
       ...(ws.item.runes.length ? { ru: [...ws.item.runes] } : {}),
       ...(itemSpare ? { sp: itemSpare } : {}),
+      ...(ws.item.rareOnly ? { ro: 1 } : {}),
+      ...(ws.item.another !== '' ? { an: ws.item.another } : {}),
     },
   };
   return toBase64Url(JSON.stringify(wire));
@@ -498,13 +516,14 @@ function decodeOrThrow(payload: string, data: PatchData): DecodeResult | null {
       lab: {
         baseId: lb, level: clampLevel(wire.l.lv, d.lab.level), targets: targets(lb, wire.l.t),
         fractured: ids(lb, wire.l.f), pinned: ids(lb, wire.l.p), budget: clampText(wire.l.bg),
-        baseCost: clampText(wire.l.bc), runes: runeIds(wire.l.ru), spare: spareOf(wire.l.sp),
+        baseCost: clampText(wire.l.bc), runes: runeIds(wire.l.ru), spare: spareOf(wire.l.sp), rareOnly: wire.l.ro === 1,
       },
       item: {
         baseId: ib, level: clampLevel(wire.i.lv, d.item.level), rarity: wire.i.r === 'm' ? 'magic' : 'rare',
         prefixes: itemMods(ib, wire.i.px), suffixes: itemMods(ib, wire.i.sx),
         subMode: wire.i.sm === 'p' ? 'plan' : 'check', target: targets(ib, wire.i.t),
-        runes: runeIds(wire.i.ru), spare: spareOf(wire.i.sp),
+        runes: runeIds(wire.i.ru), spare: spareOf(wire.i.sp), rareOnly: wire.i.ro === 1,
+        another: clampText(wire.i.an),
       },
     },
     dropped,
@@ -614,7 +633,7 @@ function load(): Workspace {
       },
       item: {
         ...item, prefixes: mods(item.prefixes), suffixes: mods(item.suffixes), target: mods(item.target), runes: strings(item.runes),
-        rarity: item.rarity === 'magic' ? 'magic' : 'rare', subMode: item.subMode === 'plan' ? 'plan' : 'check',
+        rarity: item.rarity === 'magic' ? 'magic' : 'rare', subMode: item.subMode === 'check' ? 'check' : 'plan',
       },
     };
   } catch {

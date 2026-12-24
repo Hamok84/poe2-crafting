@@ -168,9 +168,9 @@ try {
         const k=[...document.querySelectorAll('.wahl button:enabled')].find((x)=>m.test(x.querySelector('span').textContent)&&/^(Präfix|Suffix)(, bei|$)/.test(x.querySelector('small').textContent)&&x.getAttribute('aria-pressed')==='false');
         if(k){k.click();await pause()}else fehlt.push(String(m));
       }
-      const marken=[...document.querySelectorAll('.gewaehlt .drauf')];
-      for(const n of ['maximum Life','to Strength']){const k=[...document.querySelectorAll('.gewaehlt .drauf')].find((x)=>x.ariaLabel.includes(n));k?.click();await pause()}
-      return {oben:oben.filter(Boolean),fehlt,marken:marken.length,an:document.querySelectorAll('.gewaehlt .drauf[aria-pressed=true]').length,quer:quer()}`);
+      const marken=[...document.querySelectorAll('.gewaehlt .drauf:not(.fest)')];
+      for(const n of ['maximum Life','to Strength']){const k=[...document.querySelectorAll('.gewaehlt .drauf:not(.fest)')].find((x)=>x.ariaLabel.includes(n));k?.click();await pause()}
+      return {oben:oben.filter(Boolean),fehlt,marken:marken.length,an:document.querySelectorAll('.gewaehlt .drauf:not(.fest)[aria-pressed=true]').length,quer:quer()}`);
     bild(`fragebogen-${b}`);
     pruefe(`Fragebogen: Zurück und „schon drauf“ (${wo})`, frage.oben?.length === 0 && frage.fehlt.length === 0 && frage.marken === 4 && frage.an === 2 && frage.quer <= 1, JSON.stringify(frage));
 
@@ -208,15 +208,25 @@ try {
     lange(RUHE);
 
     const um = seite(`
-      const k=[...document.querySelectorAll('.karte .drauf[aria-pressed=true]')].find((x)=>x.ariaLabel.includes('Strength'));k.click();await pause();
+      const k=[...document.querySelectorAll('.karte .drauf:not(.fest)[aria-pressed=true]')].find((x)=>x.ariaLabel.includes('Strength'));k.click();await pause();
       const eins=[document.querySelectorAll('.karte .da').length,document.querySelector('.karte').className];
-      [...document.querySelectorAll('.karte .drauf')].find((x)=>x.ariaLabel.includes('Life')).click();await pause();
+      [...document.querySelectorAll('.karte .drauf:not(.fest)')].find((x)=>x.ariaLabel.includes('Life')).click();await pause();
       const null_=[document.querySelectorAll('.karte .da').length,document.querySelector('.karte').className];
-      for(const n of ['Life','Strength','Rarity'])  {[...document.querySelectorAll('.karte .drauf[aria-pressed=false]')].find((x)=>x.ariaLabel.includes(n)).click();await pause()}
+      for(const n of ['Life','Strength','Rarity'])  {[...document.querySelectorAll('.karte .drauf:not(.fest)[aria-pressed=false]')].find((x)=>x.ariaLabel.includes(n)).click();await pause()}
       const drei=[document.querySelectorAll('.karte .da').length,document.querySelector('.karte').className];
       const p=await bis(()=>document.querySelector('.ausgaenge'));
       return {eins,null_,drei,neu:!!p,titel:document.querySelector('.schritt h1').textContent}`);
     pruefe(`Umschalten ändert Farbe und Plan (${wo})`, um.eins?.join() === '1,karte magic' && um.null_.join() === '0,karte normal' && um.drei[0] === 3 && um.drei[1] === 'karte rare' && um.neu, JSON.stringify(um));
+
+    const fest = seite(`
+      const k=[...document.querySelectorAll('.karte .drauf.fest')].find((x)=>x.ariaLabel.includes('Life'));k.scrollIntoView({block:'center'});await pause();const sicht=da(k);k.click();
+      await gerechnet();
+      const li=[...document.querySelectorAll('.karte li')].find((x)=>x.textContent.includes('maximum Life'));
+      return {sicht,text:li.querySelector('small').textContent,weg:[...li.querySelectorAll('button')].some((x)=>x.textContent==='egal'),plan:!!document.querySelector('.ausgaenge'),preisfeld:!!knopf&&[...document.querySelectorAll('label.zeile')].some((x)=>x.textContent.includes('Fractured Mod')),quer:quer()}`);
+    bild(`fractured-${b}`);
+    pruefe(`Fractured markieren: fest, geplant, Nachkaufpreis fragt (${wo})`, fest.sicht === '' && /fractured/.test(fest.text) && !fest.weg && fest.plan && fest.preisfeld && fest.quer <= 1, JSON.stringify(fest));
+    const geloest = seite(`[...document.querySelectorAll('.karte .drauf.fest')].find((x)=>x.ariaLabel.includes('Life')).click();await pause();return document.querySelectorAll('.karte .drauf.fest[aria-pressed=true]').length`);
+    pruefe(`Fractured wieder abwählen (${wo})`, geloest === 0, String(geloest));
 
     const zurueck = seite(`
       knopf('Zurück zur Auswahl').click();const l=await bis(()=>document.querySelector('.gewaehlt'));

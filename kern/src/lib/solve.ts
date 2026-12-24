@@ -12,15 +12,17 @@
 
 import type { Engine, MethodPhase } from './engine.ts';
 import {
-  optimize, optimizeItem, optimizeItemMarkov, alternatives, alternativesForItem, priceBasis, checkItemMethod,
+  optimize, optimizeItem, optimizeItemMarkov, alternatives, alternativesForItem, priceBasis, pricedWith, checkItemMethod,
 } from './engine.ts';
 import type {
   AltTargetInput, EngineAlternatives, EngineMarkovResult, EngineMethodBest, EngineMethodResult, EnginePriceBasis,
   EngineFirstMoves, EngineResult, EngineWholePlan, ExistingItem, Method, TargetInput,
 } from './engineTypes.ts';
 import { FOUND_BASE_WEIGHT, FOUND_PRICES } from '../../packages/optimizer/src/foundPrices.ts';
+import type { BoneFreeOptions } from '../../packages/optimizer/src/markovBoneFree.ts';
 import type { MarkovProgress, WatchMod } from '../../packages/optimizer/src/markovFromItem.ts';
 import type { CurrencyPolicy } from '../../packages/optimizer/src/cost.ts';
+import type { OwnPrices } from '../../packages/optimizer/src/ownPrices.ts';
 import type { Spare } from '../../packages/optimizer/src/slots.ts';
 
 /**
@@ -45,6 +47,12 @@ interface ExcludingRequest {
    */
   readonly excluded?: readonly string[];
   /**
+   * What the player pays where it is not what the sheet says, in exalts by listing
+   * (packages/optimizer/src/ownPrices.ts). Laid over the trade sheet for EVERY planner in the solve; the
+   * found sheet, whose numbers are no prices, ignores it.
+   */
+  readonly ownPrices?: OwnPrices;
+  /**
    * Runes the player says are socketed, by id (`packages/engine/src/runes.ts`).
    *
    * They change what the item may hold — a second crafted modifier, a fourth suffix — so EVERY planner
@@ -63,6 +71,12 @@ interface ExcludingRequest {
    * optional for any of them.
    */
   readonly spare?: Spare;
+  /**
+   * A Magic item holding every wanted modifier is a finished craft (`MarkovOptions.magicCounts`). Like `spare` it
+   * changes what FINISHED means. The step planners need no telling: a route of one prefix and one suffix has
+   * always stopped at its Augment.
+   */
+  readonly magicCounts?: boolean;
   /**
    * The player's "how hard should I look?" limits (src/lib/searchEffort.ts). Plain numbers so the
    * worker message stays trivially structured-clone-safe, same reasoning as `excluded` above.
@@ -107,6 +121,13 @@ export type SolveRequest =
        * replay then sells a priced set when that beats carrying on (`ReplayOptions.sell`).
        */
       readonly sell?: readonly number[];
+      /**
+       * What a start over's abandoned item sells for, in exalts — a missed tablet. A start over then costs
+       * `baseCost` less this, never under 0, so the plan starts over sooner and the cost counts it; a sale
+       * of a watched set still pays the whole `baseCost` for its replacement. Only where the craft may start
+       * over, and never on the found sheet. Absent or 0 ⇒ a miss is worth nothing.
+       */
+      readonly missSells?: number;
       /** Fill the finished item's empty slots with Exalts, and charge for them — `MarkovOptions.fillOnFinish`. */
       readonly fillOnFinish?: boolean;
       /**
@@ -142,6 +163,14 @@ export type SolveRequest =
       readonly kind: 'item';
       readonly item: ExistingItem;
       readonly targets: readonly TargetInput[];
+      /** Count what the solved plan uses, as on a `lab` request. */
+      readonly uses?: boolean;
+      /**
+       * The player can buy ANOTHER item like this one, at this many exalts, so the plan may give this one up
+       * and start over on the next. Absent: it is the only one, and never thrown away. It also lets the plan
+       * reforge where a reveal can lock a modifier in below its tier, which an only item never risks.
+       */
+      readonly another?: number;
     } & ExcludingRequest)
   /**
    * "Check my method" (markovMethod.ts): the player's rules costed against the best plan, on the craft a
@@ -391,7 +420,8 @@ export function runSolve(
   eng: Engine, req: Exclude<SolveRequest, MethodRequest>, onProgress?: (p: SolveProgress) => void,
 ): Exclude<SolveResult, { readonly kind: 'method' }>;
 export function runSolve(eng: Engine, req: SolveRequest, onProgress?: (p: SolveProgress) => void): SolveResult;
-export function runSolve(eng: Engine, req: SolveRequest, onProgress?: (p: SolveProgress) => void): SolveResult {
+export function runSolve(loaded: Engine, req: SolveRequest, onProgress?: (p: SolveProgress) => void): SolveResult {
+  const eng = pricedWith(loaded, req.ownPrices);
   // Built once per solve, then shared by every planner below — they must all run under the same rules,
   // or the frontier and the MDP could recommend plans the other considers unbuildable.
   const policy: CurrencyPolicy | undefined = req.excluded?.length
@@ -405,7 +435,8 @@ export function runSolve(eng: Engine, req: SolveRequest, onProgress?: (p: SolveP
   // Free slots, carried onto every planner's OPTIONS. Unlike runes there is no item half to this: a
   // free slot describes the target, not the thing in your stash.
   const spare = req.spare && (req.spare.prefixes > 0 || req.spare.suffixes > 0) ? req.spare : undefined;
-  const spared = <T extends object>(o: T): T => (spare ? { ...o, spare } : o);
+  const spared = <T extends object>(o: T): T =>
+    ({ ...o, ...(spare ? { spare } : {}), ...(req.magicCounts ? { magicCounts: true } : {}) });
   // Each limit goes to the planner that owns it: relaxed targets to the budget search, the clock to
   // the step planner. Absent ⇒ the planner's own default stands.
   //
@@ -469,19 +500,37 @@ export function runSolve(eng: Engine, req: SolveRequest, onProgress?: (p: SolveP
       planShare === undefined ? planOpts : { ...planOpts, maxMillis: planShare }));
     // The honest expected cost + optimal-policy graph.
     const mdpSpan: Span = req.playOut ? [ITEM_MDP[0], ITEM_MDP[0] + (ITEM_MDP[1] - ITEM_MDP[0]) * MODEL_BEFORE_PLAYOUT] : ITEM_MDP;
-    const mdpReport = onProgress
-      ? { onProgress: (p: MarkovProgress): void => onProgress({ phase: p.phase, fraction: within(mdpSpan, toFraction(p) * 1000, 1000) }) }
-      : {};
+    // An item that can be bought again is solved in stages, as a white base's craft is (`first`, below). Each
+    // stage counts from nothing, so the bar takes its share of the span and never moves back.
+    const again = req.another !== undefined;
+    let furthest = 0;
+    const stage = (from: number, to: number) => (p: MarkovProgress): void => {
+      furthest = Math.max(furthest, from + (to - from) * toFraction(p));
+      onProgress?.({ phase: p.phase, fraction: within(mdpSpan, furthest, 1) });
+    };
+    const mdpReport = onProgress ? { onProgress: stage(again ? 0.6 : 0, 1) } : {};
     const playOut = req.playOut ? { replay: {
       runs: REPLAY_RUNS, seed: 1, watch: [], maxMillis: PLAYOUT_MILLIS,
       onProgress: (fraction: number): void => onProgress?.({ phase: 'playout', fraction: within([mdpSpan[1], ITEM_MDP[1]], fraction, 1) }),
     } } : {};
     // …and the whole solved policy, so Craft along can follow the plan move by move from the item you hold
     // without another solve (exact solves only — the solver attaches it to nothing else).
-    const mdpOpts = spared(withSweepLimit(withPolicy({ ...mdpReport, ...playOut, keepRoutes: true })));
+    const mdpOpts = spared(withSweepLimit(withPolicy({
+      ...mdpReport, ...playOut, keepRoutes: true, ...(again ? { restartCost: req.another } : {}),
+    })));
     const remaining = clockLeft();
+    // Without bones first, and built up from smaller crafts, on the clocks a white base's craft gets: a held
+    // item's own solve asks what it costs never to start over, and ran out on crafts this settles in seconds.
+    const first: BoneFreeOptions | undefined = again ? {
+      ...(remaining === undefined ? {} : { maxMillis: remaining }),
+      ...(eff?.withBonesMillis === undefined ? {} : { withBonesMillis: Math.max(2_000, eff.withBonesMillis - (Date.now() - started)) }),
+      ...(onProgress ? {
+        onProgress: stage(0.2, 0.6),
+        smaller: { onLevel: (done: number, of: number): void => stage(0, 0.2)({ phase: 'solve', done, total: of }) },
+      } : {}),
+    } : undefined;
     const markov = markovOrReason(() => optimizeItemMarkov(eng, runed(req.item), req.targets,
-      remaining === undefined ? mdpOpts : { ...mdpOpts, maxMillis: remaining }));
+      remaining === undefined ? mdpOpts : { ...mdpOpts, maxMillis: remaining }, first, req.uses === true));
     if (req.playOut) onProgress?.({ phase: 'playout', fraction: 1 });
     return { kind: 'item', plan, markov };
   }
@@ -550,6 +599,9 @@ export function runSolve(eng: Engine, req: SolveRequest, onProgress?: (p: SolveP
   const mdpItem: ExistingItem = runed('item' in from
     ? from.item
     : { baseId: from.baseId, level: from.level, rarity: 'normal', prefixes: [], suffixes: [] });
+  // What a fresh base costs, and what starting over costs once the one left behind is sold (`missSells`).
+  const baseCost = req.baseCost ?? (found ? FOUND_BASE_WEIGHT : WHITE_BASE_COST);
+  const missSells = !found && req.missSells !== undefined && req.missSells > 0 ? req.missSells : 0;
   // Reported, not silent: this can run for seconds, and a bar that stops moving through a phase is the
   // thing that made a 24-second solve feel like ten minutes in the first place.
   // A watch list asks for the replay — an EMPTY one too: the spread of what a craft costs comes from
@@ -591,13 +643,13 @@ export function runSolve(eng: Engine, req: SolveRequest, onProgress?: (p: SolveP
   const model = markovOrReason(() => optimizeItemMarkov(sheet, mdpItem, req.targets, spared(withSweepLimit(withPolicy({
     ...(watch ? { replay: {
       runs: REPLAY_RUNS, seed: 1, watch, maxMillis: req.watch ? REPLAY_MILLIS : PLAYOUT_MILLIS,
-      ...(req.sell?.some((p) => p > 0) ? { sell: req.sell } : {}),
+      ...(req.sell?.some((p) => p > 0) ? { sell: req.sell, ...(missSells ? { replaceCost: baseCost } : {}) } : {}),
       onProgress: (fraction: number): void => replayProgress(fraction, 1),
     } } : {}),
     // …and the whole solved policy: the Lab draws the route from any item a player might buy instead of
     // a white base without solving again, and Craft along follows the plan move by move — which a carved
     // item's craft needs as much as a white base's. Only a white base (or a rebuyable item) can restart.
-    ...(fromWhite || req.rebuyable ? { restartCost: req.baseCost ?? (found ? FOUND_BASE_WEIGHT : WHITE_BASE_COST) } : {}),
+    ...(fromWhite || req.rebuyable ? { restartCost: Math.max(0, baseCost - missSells) } : {}),
     keepRoutes: true,
     ...(req.fillOnFinish ? { fillOnFinish: true } : {}),
     ...(req.smallLattice ? { heuristicSeed: true, exactEvaluation: true } : {}),

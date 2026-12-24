@@ -7,6 +7,7 @@
 // numbered as the solve numbers them: the slot groups in the order their first target appears
 // (`slotIndexGroups`), which is the Plan tab's own row order.
 
+import { modWords } from './modWords';
 import type { PatchData } from '../../packages/engine/src/types.ts';
 import { allowsAction, type McAction } from '../../packages/optimizer/src/markovActions.ts';
 import type { CurrencyPolicy } from '../../packages/optimizer/src/cost.ts';
@@ -65,7 +66,7 @@ export function methodCraftInfo(data: PatchData, req: LabRequest, given: RouteTa
   const category = (data.bases as PatchData['bases'] | undefined)?.get(baseId)?.category ?? '';
   const sourceOf = (id: string): string | undefined => (data.mods as PatchData['mods'] | undefined)?.get(id)?.source;
   const slots = groups.map((g, s): MethodSlot => {
-    const names = [...new Set(g.map((i) => modText(data, targets[i]!.modId)))];
+    const names = [...new Set(g.map((i) => modWords(modText(data, targets[i]!.modId))))];
     const ids = routes
       ? routes.positions.flatMap((pos, p) => ((routes.slotMasks[s] ?? 0) & (1 << p) ? pos : []))
       : g.map((i) => targets[i]!.modId);
@@ -94,10 +95,10 @@ export const STRENGTHS: readonly { readonly value: Strength; readonly label: str
 
 const ORB_LABEL = {
   chaos: 'Chaos Orb', exalt: 'Exalted Orb', annul: 'Orb of Annulment', regal: 'Regal Orb',
-  transmute: 'Orb of Transmutation', augment: 'Orb of Augmentation',
+  transmute: 'Orb of Transmutation', augment: 'Orb of Augmentation', alchemy: 'Orb of Alchemy',
 } as const;
-/** In the order "Currency I don't have" lists them (CURRENCY_GROUPS), Alchemy left out: the true cost never plays it. */
-const ORBS = ['chaos', 'exalt', 'annul', 'regal', 'transmute', 'augment'] as const;
+/** In the order "Currency I don't have" lists them (CURRENCY_GROUPS). */
+const ORBS = ['chaos', 'exalt', 'annul', 'alchemy', 'regal', 'transmute', 'augment'] as const;
 
 /** Each side omen a move can take, by the move — the omens' own names (OMEN_GROUP). */
 const SIDE_OMENS: Record<'exalt' | 'annul' | 'perfect-essence' | 'desecrate', readonly { value: Side; label: string }[]> = {
@@ -159,6 +160,7 @@ export function defaultMove(kind: MoveKind, info: MethodCraftInfo): MoveSpec {
   switch (cur) {
     case 'transmute': case 'augment': case 'regal': case 'exalt': return { currency: cur, strength: strength(cur) };
     case 'chaos': return { currency: 'chaos' };
+    case 'alchemy': return { currency: 'alchemy' };
     case 'annul': return { currency: 'annul' };
     case 'essence': return { currency: 'essence', slot };
     case 'perfect-essence': return { currency: 'perfect-essence', slot };
@@ -184,10 +186,11 @@ export function moveKindOptions(info: MethodCraftInfo, current: MoveSpec): Optio
   for (const c of ORBS) {
     const m = defaultMove(c, info);
     // A strength-bearing orb is offered while any strength is: its own select narrows it.
-    const any = c === 'chaos' || c === 'annul'
+    const plain = c === 'chaos' || c === 'annul' || c === 'alchemy'; // no strengths
+    const any = plain
       ? keep(m)
       : STRENGTHS.some((s) => moveAllowed({ currency: c, strength: s.value }, info)) || moveKindOf(current) === c;
-    if (any) orbs.push({ value: c, label: c === 'chaos' || c === 'annul' ? mark(m, ORB_LABEL[c]) : ORB_LABEL[c] });
+    if (any) orbs.push({ value: c, label: plain ? mark(m, ORB_LABEL[c]) : ORB_LABEL[c] });
   }
   const essences: Option[] = [];
   info.slots.forEach((s, i) => {
@@ -320,7 +323,7 @@ export const SLOT_STATES: readonly Option[] = [
   { value: 'blocked', label: 'is blocked (below your tier, or its family taken)' },
 ];
 export const COMPARES: readonly Option[] = [
-  { value: '=', label: '=' }, { value: '>=', label: '≥' }, { value: '<=', label: '≤' },
+  { value: '=', label: 'exactly' }, { value: '>=', label: 'at least' }, { value: '<=', label: 'at most' },
 ];
 export const RARITIES: readonly Option[] = [
   { value: 'normal', label: 'Normal' }, { value: 'magic', label: 'Magic' }, { value: 'rare', label: 'Rare' },
@@ -357,8 +360,10 @@ export function methodRequest(req: LabRequest, method: Method | 'best', markov: 
     ...(req.fillOnFinish ? { fillOnFinish: true } : {}),
     ...(req.effort ? { effort: req.effort } : {}),
     ...(req.excluded && req.excluded.length > 0 ? { excluded: req.excluded } : {}),
+    ...(req.ownPrices ? { ownPrices: req.ownPrices } : {}),
     ...(req.runes && req.runes.length > 0 ? { runes: req.runes } : {}),
     ...(req.spare ? { spare: req.spare } : {}),
+    ...(req.magicCounts ? { magicCounts: true } : {}),
     ...(markov.routes
       ? { best: { routes: markov.routes, bound: markov.bound, ...(markov.withoutBones ? { withoutBones: true as const } : {}) } }
       : {}),
@@ -402,7 +407,7 @@ function isMove(v: unknown): v is MoveSpec {
   switch (m.currency) {
     case 'transmute': case 'augment': case 'regal': return strength;
     case 'exalt': return strength && isSide(m.side);
-    case 'chaos': case 'restart': return true;
+    case 'chaos': case 'alchemy': case 'restart': return true;
     case 'annul': return isSide(m.side) && (m.light === undefined || m.light === true);
     case 'essence': return isNum(m.slot);
     case 'perfect-essence': return isNum(m.slot) && isSide(m.side);

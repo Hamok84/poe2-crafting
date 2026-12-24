@@ -5,7 +5,7 @@ import type { Genau, Ziel } from './logik.ts';
 export interface Craft {
   readonly id: string; readonly name: string; readonly mods: string; readonly fertig: number; readonly zeit: number;
   readonly text: string; readonly ziele: readonly Ziel[]; readonly gewuenscht: boolean; readonly genau: Genau; readonly kauf: unknown;
-  readonly ausgaben: readonly number[]; readonly basisPreis: string; readonly signatur: string; readonly ort: readonly string[];
+  readonly ausgaben: readonly number[]; readonly basisPreis: string; readonly ersatz?: string; readonly signatur: string; readonly ort: readonly string[];
 }
 
 const ABLAGE = 'poe2-crafting.crafts';

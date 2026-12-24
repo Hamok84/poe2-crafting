@@ -22,6 +22,10 @@ Die Kosten sind Durchschnittswerte. Mit Pech wird es deutlich teurer. Bei teuren
 
 Bei Ringen und Amuletten nennt die Seite auch den passenden Katalysator. Dass Qualität mit dem Omen of Catalysing Exaltation die Chancen beim Exalted Orb verschiebt, ist mit einem geschätzten Faktor eingerechnet.
 
+## Fractured Mods
+
+Sitzt auf deinem Item ein Fractured Mod, tipp bei ihm auf „fractured“. Kopierte Items bringen das von selbst mit. Der Mod bleibt dann in jedem Schritt drauf. Trag ein, was so ein Item noch einmal kostet, wenn du es nachkaufen kannst: Dann rechnet die Seite auch mit dem Neuanfang. Ist eine weiße Basis trotzdem billiger, steht das dabei.
+
 ## Selbst anfangen oder eine Basis kaufen
 
 Bei einer weißen Basis zeigt die Seite, wie viel eine gekaufte Basis mit fertigen Wunsch-Mods höchstens kosten darf, etwa ein blauer Ring mit zwei passenden Mods. Sie verlinkt die Handelssuche dafür. Ob Basen mit Desecrated- oder Fractured-Mods dabei sind, stellst du ein. Trag den gefundenen Preis ein, dann steht der günstigste Anfang da. Der geschätzte Preis des Crafts nennt jeden Posten zum aktuellen Marktpreis von poe.ninja.
@@ -44,7 +48,7 @@ Auf der Seite gibt es den Knopf „Fehler oder Wunsch anmerken“. Er stellt ein
 - Nur englische Item-Texte.
 - Eingesetzte Runen, die Regeln ändern, werden nicht mitgerechnet.
 - Die Chancen bei Desecration sind geschätzt, das Spiel veröffentlicht sie nicht.
-- Moddaten vom Patch 1.0.0.
+- Moddaten vom Patch 1.0.1.
 - Geschätzt sind auch Omen of Catalysing Exaltation (Faktor 5 bei 20 % Qualität, 20 Katalysatoren je Versuch), Fracturing Orb (jeder Mod gleich wahrscheinlich) und Orb of Alchemy.
 - Nicht gerechnet werden Methoden ohne bekannte Chancen oder Preise, etwa Vaal Orb und Umschmieden. Die Seite listet unter „Welche Methoden gerechnet werden“ alle auf, mit Quelle.
 
@@ -64,7 +68,7 @@ Danach http://127.0.0.1:8830/ öffnen. Das Programm liest die Zwischenablage nur
 
 ## Herkunft und Lizenz
 
-Der Rechenkern und die Spieldaten im Ordner `kern/` stammen aus [POE2 HTC](https://github.com/Dboire9/POE2_HTC) von Dboire9, Stand `aaad334` vom 22.12.2026. Geändert sind (23. und 24.12.2026): in `kern/packages/optimizer/src/` die Dateien `cost.ts`, `ladderState.ts`, `markovActions.ts`, `markovForgemark.ts`, `markovLattice.ts`, `markovLocate.ts`, `markovMethod.ts`, `markovProblem.ts`, `markovReplay.ts`, `markovSolve.ts`, `markovSymmetry.ts` und `markovUses.ts`, dazu `kern/packages/engine/src/types.ts`, `kern/src/lib/engine.ts` und `kern/src/lib/engineMap.ts`. Neu gerechnet werden Orb of Alchemy, Fracturing Orb, stärkere Chaos Orbs und die Omen of Greater Exaltation, Catalysing Exaltation und Erasure. Die Mindeststufe von Greater Orb of Transmutation und Augmentation ist 44, die Rechnung ist schneller, und Amulette mit Perfect Essence für Attribute finden einen Weg. Oberfläche, Tests, Besucherzählung und Fehlermeldedienst sind weggelassen. Die deutsche Oberfläche in `app/` ist neu, vom 22.12.2026, gebaut mit Claude Code. Die Preise kommen von poe.ninja über POE2 HTC. Grundwerte und Mindeststufen der Basen in `app/grundwerte.json` sind aus [Path of Building für PoE 2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2) ausgelesen, die Spieldaten darin gehören Grinding Gear Games. `werkzeug/pob/HeadlessWrapper.lua` stammt unverändert aus [Path of Building Community](https://github.com/PathOfBuildingCommunity/PathOfBuilding) (MIT, Text daneben). Dem Windows-Paket liegt Python von python.org bei.
+Der Rechenkern und die Spieldaten im Ordner `kern/` stammen aus [POE2 HTC](https://github.com/Dboire9/POE2_HTC) von Dboire9, Stand `a353a90` vom 24.12.2026. Geändert sind (23. bis 25.12.2026): in `kern/packages/optimizer/src/` die Dateien `cost.ts`, `ladderState.ts`, `markovActionTypes.ts`, `markovActions.ts`, `markovForgemark.ts`, `markovLattice.ts`, `markovLocate.ts`, `markovMethod.ts`, `markovProblem.ts`, `markovReplay.ts`, `markovSolve.ts`, `markovSymmetry.ts` und `markovUses.ts`, dazu `kern/packages/engine/src/types.ts`, `kern/src/lib/engine.ts` und `kern/src/lib/engineMap.ts`. Neu gerechnet werden Fracturing Orb, stärkere Chaos Orbs und die Omen of Greater Exaltation, Catalysing Exaltation und Erasure. Die Mindeststufe von Greater Orb of Transmutation und Augmentation ist 44, die Rechnung ist schneller, und Amulette mit Perfect Essence für Attribute finden einen Weg. Oberfläche, Tests, Besucherzählung und Fehlermeldedienst sind weggelassen. Die deutsche Oberfläche in `app/` ist neu, vom 22.12.2026, gebaut mit Claude Code. Die Preise kommen von poe.ninja über POE2 HTC. Grundwerte und Mindeststufen der Basen in `app/grundwerte.json` sind aus [Path of Building für PoE 2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2) ausgelesen, die Spieldaten darin gehören Grinding Gear Games. `werkzeug/pob/HeadlessWrapper.lua` stammt unverändert aus [Path of Building Community](https://github.com/PathOfBuildingCommunity/PathOfBuilding) (MIT, Text daneben). Dem Windows-Paket liegt Python von python.org bei.
 
 Alles steht unter der AGPL-3.0, siehe `LICENSE`.
 

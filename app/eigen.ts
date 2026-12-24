@@ -13,19 +13,19 @@ const ART: Partial<Record<string, string>> = { essence: 'Crafted ', perfect: 'Cr
 
 /**
  * `drauf`: was schon auf der Basis sitzt. Höchstens ein gewöhnliches Präfix und Suffix heißt blau,
- * alles andere gibt es nur auf seltenen Items. Der niedrigste Wurf der Stufe genügt, gerechnet wird mit Stufen.
+ * alles andere gibt es nur auf seltenen Items, auch einen festen Mod (`fest`, im Spiel „fractured“). Der niedrigste Wurf der Stufe genügt, gerechnet wird mit Stufen.
  */
-export function eigenText(eng: Engine, basis: Pick<GelesenesItem, 'baseId' | 'basis' | 'level'>, drauf: readonly Ziel[]): string {
+export function eigenText(eng: Engine, basis: Pick<GelesenesItem, 'baseId' | 'basis' | 'level'>, drauf: readonly (Ziel & { readonly fest?: boolean })[]): string {
   const leer: GelesenesItem = { ...basis, name: basis.basis, seltenheit: 'normal', mods: [], hinweise: [] };
   const mods = drauf.flatMap((z) => { const mod = modVon(eng, leer, z.modId); return mod ? [{ z, mod }] : []; });
   const je = (s: string): number => mods.filter((m) => m.mod.type === s).length;
-  const blau = je('prefix') <= 1 && je('suffix') <= 1 && mods.every((m) => m.mod.source === 'normal');
+  const blau = je('prefix') <= 1 && je('suffix') <= 1 && mods.every((m) => m.mod.source === 'normal' && !m.z.fest);
   const kopf = mods.length === 0 ? ['Rarity: Normal', basis.basis] : blau ? ['Rarity: Magic', basis.basis] : ['Rarity: Rare', EIGEN, basis.basis];
   const zeilen = mods.flatMap(({ z, mod }) => {
     const stufe = mod.tiers.find((t) => t.display === z.tier) ?? mod.tiers.at(-1)!;
     let i = 0;
     const text = mod.text.replace(/#/g, () => /-?\d+(?:\.\d+)?/.exec(stufe.values[i++] ?? '')?.[0] ?? '#').replace(/\+-/g, '-');
-    return [`{ ${ART[mod.source] ?? ''}${mod.type === 'prefix' ? 'Prefix' : 'Suffix'} Modifier "${stufe.name}" (Tier: ${stufe.display}) }`, ...text.split('\n')];
+    return [`{ ${ART[mod.source] ?? ''}${mod.type === 'prefix' ? 'Prefix' : 'Suffix'} Modifier "${stufe.name}" (Tier: ${stufe.display}) }`, ...text.split('\n').map((x) => (z.fest ? `${x} (fractured)` : x))];
   });
   return [...kopf, '--------', `Item Level: ${basis.level}`, ...(zeilen.length ? ['--------', ...zeilen] : [])].join('\n');
 }

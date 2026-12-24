@@ -13,7 +13,7 @@ const ORT = import.meta.dirname;
 const DIST = process.env.DIST_ORT ?? join(ORT, 'dist');
 const LAUF = process.env.LAUF_ORT ?? join(ORT, 'lauf');
 const PORT = Number(process.env.PORT ?? 8830);
-const QUELLE = 'https://raw.githubusercontent.com/Dboire9/POE2_HTC/HEAD/data/patches/1.0.0/prices.json';
+const QUELLE = 'https://raw.githubusercontent.com/Dboire9/POE2_HTC/prices/prices.json';
 const ZUSATZ = join(LAUF, 'zusatzpreise.json');
 
 const ARTEN = {

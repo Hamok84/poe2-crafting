@@ -6,12 +6,14 @@ import { resolveMod, familyAvailable } from '../../packages/engine/src/pool.ts';
 import { limitsOf } from '../../packages/engine/src/item.ts';
 import { isEssenceMod } from '../../packages/engine/src/probability.ts';
 import { withRunes } from '../../packages/engine/src/runes.ts';
+import { gameTierName } from '../../packages/engine/src/tierFit.ts';
 import type { PatchData, ItemState, PlacedMod, CurrencyTier, ForgemarkMaterial, Mod } from '../../packages/engine/src/types.ts';
 import type { PlanStep } from '../../packages/engine/src/plan.ts';
 import type { TierTarget, ParetoResult } from '../../packages/optimizer/src/optimize.ts';
 import type { Alternative, AlternativeTarget, AlternativesResult, SlotChange } from '../../packages/optimizer/src/alternatives.ts';
 import type { MarkovResult, McAction, PolicyEdge, PolicyNode } from '../../packages/optimizer/src/markovFromItem.ts';
 import type { MarkovUses } from '../../packages/optimizer/src/markovUses.ts';
+import { stepPriceParts, type Prices } from '../../packages/optimizer/src/cost.ts';
 import type { ReplayResult } from '../../packages/optimizer/src/markovReplay.ts';
 import type { RouteTable } from '../../packages/optimizer/src/markovRoute.ts';
 import { stepFrom } from '../../packages/optimizer/src/markovRoute.ts';
@@ -38,7 +40,7 @@ const NECROMANCY_LABEL = { prefix: ' + Omen of Sinistral Necromancy', suffix: ' 
 
 /**
  * A boss omen's in-game name on its own, for anything that has to NAME the omen rather than draw a
- * whole step (the Quick currency check's Desecration rows). Same table as `stepLabel` uses, exported
+ * whole step (the Odds of one orb's Desecration rows). Same table as `stepLabel` uses, exported
  * rather than copied — two spellings of one omen is how a player ends up reading two different names
  * for the same purchase.
  */
@@ -73,7 +75,7 @@ export function forgemarkName(material: ForgemarkMaterial | undefined, tier: Cur
 
 function tierLabel(display: number, tierCount: number, name: string, ilvl: number, range: string): string {
   const head = display === tierCount ? `T${display} · any` : `T${display}`;
-  return `${head} · ${name} · ilvl ${ilvl}${range}`;
+  return `${head} · ${gameTierName(name)} · ilvl ${ilvl}${range}`;
 }
 
 /** Essence mods label their tiers by essence level (the tier name already says "Greater Essence of …"). */
@@ -221,9 +223,10 @@ export function buildItemState(data: PatchData, item: ExistingItem): ItemState {
       // whether or not the player ticked it. An ORDINARY mod a bone placed looks like any other, which
       // is what the tick is for.
       const desecrated = m.desecrated === true || mod.source === 'desecrated';
+      // `fractures` the same way: Essence of the Breach's modifier is only ever on an item fractured.
       return {
         modId: m.modId, tierName,
-        ...(m.fractured ? { fractured: true } : {}),
+        ...(m.fractured || mod.fractures ? { fractured: true } : {}),
         ...(desecrated ? { desecrated: true } : {}),
       };
     });
@@ -278,7 +281,11 @@ export function addBlockedReason(data: PatchData, state: ItemState, mod: Mod): s
 // ── Frontier / alternatives mapping ───────────────────────────────────────────
 
 /** Map an optimizer ParetoResult into the UI-shaped EngineResult (shared by from-white and from-item). */
-export function mapFrontier(data: PatchData, res: ParetoResult, poolAssumed = false): EngineResult {
+export function mapFrontier(
+  data: PatchData, res: ParetoResult, poolAssumed = false,
+  /** The sheet the routes were priced on, resolved for the base; without it a step names no prices. */
+  prices?: Prices,
+): EngineResult {
   const text = (id: string): string => data.mods.get(id)?.text ?? id;
   const frontier: EnginePlan[] = res.frontier.map((plan) => {
     // A throwaway names no mod, so the step that removes it is labelled by the side it was rolled on.
@@ -350,7 +357,10 @@ export function mapFrontier(data: PatchData, res: ParetoResult, poolAssumed = fa
         : step.currency === 'annul' ? `removes ${text(step.remove)}`
         : step.currency === 'throwaway' ? `any ${step.throwaway.side} — a throwaway for the next step to remove`
         : text(sr.target);
-      return { n: i + 1, currency: step.currency, orb, label, target, prob: sr.prob };
+      return {
+        n: i + 1, currency: step.currency, orb, label, target, prob: sr.prob,
+        ...(prices ? { spends: stepPriceParts(prices, step) } : {}),
+      };
     }),
     };
   });
@@ -460,6 +470,7 @@ export function actionLabel(data: PatchData, action: McAction): string {
     const strength = action.strength === 'base' ? null : action.strength === 'greater' ? 'Greater' : 'Perfect';
     return strength ? `${name} (${strength})` : name;
   }
+  if (action.currency === 'alchemy') return 'Orb of Alchemy';
   // Not a currency: abandoning the craft and buying another base. Named for what the player does, not
   // for what it costs — "Restart" beside a 0ex price would read as a bug rather than as a free reroll.
   if (action.currency === 'restart') return 'Start over with a new base';
@@ -476,7 +487,9 @@ export function actionLabel(data: PatchData, action: McAction): string {
   // refresh ever drops the name, rather than printing a level the sheet did not price.
   if (action.currency === 'essence') {
     const name = data.mods.get(action.target)?.tiers[action.tierIndex]?.name;
-    return name ?? `${action.level === 'lesser' ? 'Lesser ' : action.level === 'greater' ? 'Greater ' : ''}Essence`;
+    const essence = name ?? `${action.level === 'lesser' ? 'Lesser ' : action.level === 'greater' ? 'Greater ' : ''}Essence`;
+    // Its mod is no target's: played to fill a position left free (essenceFillers.ts), so the label says that.
+    return action.filler ? `${essence} · fills the free ${data.mods.get(action.target)?.type ?? 'place'}` : essence;
   }
   // The Omen of Whittling, named in full as the step planners name it: "+ Whittling" alone would not say
   // which orb it modifies. The true cost plays it only when asked (`MarkovOptions.whittling`, OFF today).
@@ -487,14 +500,19 @@ export function actionLabel(data: PatchData, action: McAction): string {
     const name = forgemarkName(action.material, action.strength);
     const blocking = popcountOf(action.markBlocked);
     const unwanted = (n: number, side: string) => (n === 1 ? `any unwanted ${side}` : `${n} unwanted ${side}es`);
+    // The desecrated one is named: marking it is what lets a bone be used again.
+    const flagged = action.markFlagged === true;
+    const jp = action.markJp - (flagged && action.markJp > 0 ? 1 : 0);
+    const js = action.markJs - (flagged && action.markJp === 0 && action.markJs > 0 ? 1 : 0);
+    const others = blocking - (flagged && action.markJp + action.markJs === 0 ? 1 : 0);
     const marks = [
-      action.markJp > 0 ? unwanted(action.markJp, 'prefix') : '', action.markJs > 0 ? unwanted(action.markJs, 'suffix') : '',
-      blocking === 1 ? 'the blocking mod' : blocking > 1 ? `${blocking} blocking mods` : '',
+      flagged ? 'the desecrated mod' : '',
+      jp > 0 ? unwanted(jp, 'prefix') : '', js > 0 ? unwanted(js, 'suffix') : '',
+      others === 1 ? 'the blocking mod' : others > 1 ? `${others} blocking mods` : '',
     ].filter((x) => x !== '');
     return marks.length > 0 ? `${name} · mark ${marks.join(' + ')}, reveal` : name;
   }
   if (action.currency === 'chaos' && action.whittling) return 'Chaos + Omen of Whittling';
-  if (action.currency === 'alchemy') return 'Orb of Alchemy';
   if (action.currency === 'fracturing') return 'Fracturing Orb';
   if (action.currency === 'chaos' && (action.strength || action.side)) {
     return `Chaos (${[action.side === 'prefix' ? 'Sinistral' : action.side === 'suffix' ? 'Dextral' : null,
@@ -788,7 +806,7 @@ export function mapRoute(
   };
 }
 
-export function mapAlternatives(data: PatchData, res: AlternativesResult): EngineAlternatives {
+export function mapAlternatives(data: PatchData, res: AlternativesResult, prices?: Prices): EngineAlternatives {
   const rows = res.frontier.map((a: Alternative): EngineAlternative => {
     const { dropped, swapped, valueRetained } = a.closeness;
     return {
@@ -798,7 +816,7 @@ export function mapAlternatives(data: PatchData, res: AlternativesResult): Engin
       inBudget: a.inBudget,
       inBudgetMax: a.inBudgetMax,
       exact: a.inBudgetMax - a.inBudget < 1e-9,
-      plan: mapFrontier(data, { frontier: [a.plan], plansEvaluated: 1 }).frontier[0]!,
+      plan: mapFrontier(data, { frontier: [a.plan], plansEvaluated: 1 }, false, prices).frontier[0]!,
     };
   });
   return { rows, nodesEvaluated: res.nodesEvaluated, truncated: res.truncated };

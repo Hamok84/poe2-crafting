@@ -85,8 +85,11 @@ export function schrittFuer(eng: Engine, baseId: string, label: string, jeMal: n
 /** `summe`: was dieser Posten je Craft kostet, in Exalted zum Marktpreis. */
 export interface Posten { readonly name: string; readonly anzahl: number; readonly summe: number }
 
+/** So heißt eine nachgekaufte Basis mit festem Mod in der Einkaufsliste. */
+export const FESTE_BASIS = 'Basis mit Fractured Mod';
+
 /** Was ein ganzer Craft im Schnitt verbraucht, aus den durchgewürfelten Crafts zusammengezählt. */
-export function einkauf(eng: Engine, baseId: string, replay: NonNullable<EngineMarkovResult['replay']>, essenzen: readonly string[], basisPreis: number | null): Posten[] {
+export function einkauf(eng: Engine, baseId: string, replay: NonNullable<EngineMarkovResult['replay']>, essenzen: readonly string[], basisPreis: number | null, basisName = 'Weiße Basis'): Posten[] {
   const basis = eng.data.bases.get(baseId);
   const kategorie = basis?.category ?? '';
   const preise = basis ? pricesForBase(eng.prices, basis) : eng.prices;
@@ -96,10 +99,10 @@ export function einkauf(eng: Engine, baseId: string, replay: NonNullable<EngineM
     const p = posten.get(name) ?? { anzahl: 0, summe: 0 };
     posten.set(name, { anzahl: p.anzahl + n, summe: p.summe + geld });
   };
-  if (basisPreis !== null) dazu('Weiße Basis', 1, basisPreis);
+  if (basisPreis !== null) dazu(basisName, 1, basisPreis);
   for (const z of replay.spendByMove) {
     const h = handgriff(z.label);
-    if (h.neuAnfangen) { dazu('Weiße Basis', z.count, z.spent); continue; }
+    if (h.neuAnfangen) { dazu(basisName, z.count, z.spent); continue; }
     // Der Kern nennt je Handgriff eine Summe. Die Omen gehen zum Marktpreis ab, der Rest ist der Orb.
     let rest = z.spent;
     for (const o of h.omen) {

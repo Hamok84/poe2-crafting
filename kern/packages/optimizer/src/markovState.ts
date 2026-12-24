@@ -399,8 +399,10 @@ export function enumerateStates(
  */
 export function isAccepting(
   s: McState, slotMasks: readonly number[], spare: Spare = NO_SPARE, obstacles: ObstacleMasks = NO_OBSTACLES,
+  /** A Magic item holding every slot is finished too (`MarkovOptions.magicCounts`). */
+  magicCounts = false,
 ): boolean {
-  if (s.rarity !== 'rare' || isBrick(s)) return false;
+  if ((s.rarity !== 'rare' && !(magicCounts && s.rarity === 'magic')) || isBrick(s)) return false;
   // An obstacle on the item is a mod the player did not ask for, which is what junk is — it merely
   // also happens to block a target. So it counts against the free slots exactly as junk does, and so
   // does junk a Forgemark reveal fractured (`ForgeTag`), which `jp` / `js` leave out.
@@ -478,7 +480,8 @@ export function classifyStart(
     for (const p of arr) {
       const fromDesecration = p.desecrated === true || data.mods.get(p.modId)?.source === 'desecrated';
       const i = idxOf.get(p.modId);
-      const locked = forged && p.fractured === true;
+      // Not a mod its own essence fractured (`Mod.fractures`): the forged classes spell only what a reveal landed.
+      const locked = forged && p.fractured === true && !(i !== undefined && list[i]!.fractured);
       if (i === undefined) {
         // A different mod of a target's family blocks that target just as its own off-tier roll does.
         const sibOf = blocks.get(p.modId);

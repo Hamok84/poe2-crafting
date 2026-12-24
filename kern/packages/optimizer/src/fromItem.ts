@@ -15,6 +15,7 @@
 // per-perfect-essence side omens are explored.
 
 import type { AffixType, ForgemarkMaterial, ItemState, PatchData } from '../../engine/src/types.ts';
+import { FORGEMARK_MAX_LEVEL } from '../../engine/src/types.ts';
 import type { PlanStep } from '../../engine/src/plan.ts';
 import { evaluatePlanFrom } from '../../engine/src/plan.ts';
 import { resolveMod } from '../../engine/src/pool.ts';
@@ -221,9 +222,9 @@ function forgemarkChoices(
 /**
  * The junk on `start` a Forgemark step could mark, or nothing when no Forgemark is in play: the base takes
  * none, no grade is priced or allowed, or the item already holds a fractured mod (poe2db: never
- * Forgemarked again). A desecrated mod is never markable (the maintainer, 2026-12-19). Gating here keeps
+ * Forgemarked again). A desecrated mod is markable like the rest (the maintainer, 2026-12-24). Gating here keeps
  * every craft without Forgemarks on the very sequence list it had before them; `forgemarkProbability`
- * still refuses whatever slips through (fewer than four mods at that point in the route, a Magic item).
+ * still refuses whatever slips through (a basic Forgemark above its item level, a Magic item).
  */
 function forgemarkMarkable(
   data: PatchData, prices: Prices, policy: CurrencyPolicy | undefined, start: ItemState, junk: readonly string[],
@@ -231,15 +232,12 @@ function forgemarkMarkable(
   if (forgemarkMaterialFor(start.base.category) === undefined) return [];
   const placed = [...start.prefixes, ...start.suffixes];
   if (placed.some((p) => p.fractured === true)) return [];
-  const priced = (['base', 'greater', 'perfect'] as const).some((tier) =>
-    stepAvailable(prices, policy, { currency: 'forgemark', marks: { length: 1 }, ...(tier === 'base' ? {} : { tier }) }));
+  const priced = (['base', 'greater', 'perfect'] as const).some((tier) => start.level <= FORGEMARK_MAX_LEVEL[tier]
+    && stepAvailable(prices, policy, { currency: 'forgemark', marks: { length: 1 }, ...(tier === 'base' ? {} : { tier }) }));
   // Speed only: `leverOptions` drops an unpriced or excluded grade anyway, so the frontier is the same
   // without this line — it saves enumerating orderings no grade could be bought for.
   if (!priced) return [];
-  return junk.filter((id) => {
-    const p = placed.find((x) => x.modId === id);
-    return p !== undefined && p.desecrated !== true && resolveMod(data, id).source !== 'desecrated';
-  });
+  return junk.filter((id) => placed.some((p) => p.modId === id));
 }
 
 /** What a Perfect Essence eats: a junk mod already on the item, or a throwaway rolled onto a side. */

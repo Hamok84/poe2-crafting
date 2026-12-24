@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { Engine } from '../kern/src/lib/engine.ts';
 import { kosten, type Kurse } from './deutsch.ts';
-import { basen, basisText, passt, stueck, truhensuche, type Posten } from './suche.ts';
+import { FESTE_BASIS, basen, basisText, passt, stueck, truhensuche, type Posten } from './suche.ts';
 
 /** Ein Text zum Mitnehmen. Der Knopf sagt selbst, ob es geklappt hat. */
 export function Kopieren({ text, name }: { text: string; name: string }) {
@@ -37,7 +37,7 @@ export function Basissuche({ eng, waehlen }: { eng: Engine; waehlen: (text: stri
 
 /** Der geschätzte Preis des ganzen Crafts, Posten für Posten zum Marktpreis. */
 export function Einkaufsliste({ gesamt, posten, streuung, kurse, stand }: { gesamt: number; posten: readonly Posten[]; streuung: readonly number[]; kurse: Kurse | undefined; stand: string }) {
-  const namen = posten.map((p) => p.name).filter((n) => n !== 'Weiße Basis');
+  const namen = posten.map((p) => p.name).filter((n) => n !== 'Weiße Basis' && n !== FESTE_BASIS);
   return (
     <section className="einkauf">
       <h2>Geschätzter Preis des Crafts: {kosten(gesamt, kurse)}</h2>

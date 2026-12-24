@@ -29,8 +29,8 @@ export function fluxFuer(eng: Engine, item: GelesenesItem, ziele: readonly Ziel[
 }
 
 /** Derselbe Auftrag, nur darf an der Stelle der Resistenz jede der drei stehen. */
-export function fluxAuftrag(eng: Engine, item: GelesenesItem, ziele: readonly Ziel[], flux: Flux, basisPreis: number, stufe: Stufe, genau: Genau): SolveRequest {
-  const a = auftrag(eng, item, ziele, basisPreis, stufe, genau);
+export function fluxAuftrag(eng: Engine, item: GelesenesItem, ziele: readonly Ziel[], flux: Flux, basisPreis: number, stufe: Stufe, genau: Genau, ersatz?: number): SolveRequest {
+  const a = auftrag(eng, item, ziele, basisPreis, stufe, genau, ersatz);
   const targets = ziele.flatMap((z, slot) => (z === flux.ziel ? [z.modId, ...flux.andere] : [z.modId]).map((modId) => ({ modId, tierDisplay: z.tier, slot })));
   return { ...a, targets } as SolveRequest;
 }

@@ -21,7 +21,7 @@ import valuable from '../../data/tablets/valuable.json';
 /** Whose rolling data every number on this tab rests on. Shown wherever the odds are. */
 export const ODDS_CREDIT = {
   who: morce.credit,
-  /** Modifiers he saw, across the three tablets — the sample the weights were read from. */
+  /** Modifiers he saw, across the three tablets he rolled — the sample the weights were read from. */
   rolls: Object.values(morce.tablets).reduce((n, t) => n + t.prefixesSeen + t.suffixesSeen, 0),
 } as const;
 
@@ -39,6 +39,8 @@ export interface TabletMod {
   readonly share: number;
   /** How many times Morce Faster saw it, across the tablets that roll it. */
   readonly seen: number;
+  /** Nobody recorded a roll of it: its weight is read off how many were listed for sale (`data/tablets/trade-counts.json`). */
+  readonly estimated: boolean;
 }
 
 export interface TabletBase {
@@ -46,6 +48,20 @@ export interface TabletBase {
   readonly name: string;
   readonly prefixes: readonly TabletMod[];
   readonly suffixes: readonly TabletMod[];
+  /** False when nobody has recorded rolls of this very tablet: its odds are read from the others'. */
+  readonly counted: boolean;
+}
+
+/** Where a tablet's odds come from, in full: behind the "odds estimated" chip, before a solve and on its answer. */
+export function oddsSource(tablet: TabletBase): string {
+  const none = 'The game publishes no odds for tablet modifiers';
+  if (tablet.counted) return `${none}. These are read from the rolls ${ODDS_CREDIT.who} recorded.`;
+  const own = [...tablet.prefixes, ...tablet.suffixes].filter((m) => m.estimated).length;
+  const there = `the Ritual, Overseer and Temple Tablets, so`;
+  return `${none}, and we have no recorded rolls of the ${tablet.name}. ${own === 0
+    ? `Every modifier it has also rolls on ${there} its odds are read from the rolls ${ODDS_CREDIT.who} recorded there.`
+    : `Most of its modifiers also roll on ${there} their odds are read from the rolls ${ODDS_CREDIT.who} recorded there. The ${own} `
+      + 'marked “estimated” are read from how many tablets were listed for sale with each, which is rougher.'}`;
 }
 
 const seenOf = (id: string): number => (morce.weights as Record<string, { seen: number }>)[id]?.seen ?? 0;
@@ -54,13 +70,16 @@ const seenOf = (id: string): number => (morce.weights as Record<string, { seen: 
  * The order the tab lists the tablets in. The data file's own order is whatever the pipeline wrote (1.0.0's
  * came out alphabetical, Overseer first), and that is no reason to move the player's default tablet.
  */
-const TABLET_ORDER: readonly string[] = ['Tablets_ritual', 'Tablets_overseer', 'Tablets_temple'];
+const TABLET_ORDER: readonly string[] = [
+  'Tablets_ritual', 'Tablets_overseer', 'Tablets_temple', 'Tablets_irradiated',
+  'Tablets_breach', 'Tablets_delirium', 'Tablets_abyss', 'Tablets_expedition',
+];
 const orderOf = (id: string): number => {
   const i = TABLET_ORDER.indexOf(id);
   return i < 0 ? TABLET_ORDER.length : i;
 };
 
-/** The three tablets, each with what it can roll, commonest first on each side. */
+/** The tablets the data ships, each with what it can roll, commonest first on each side. */
 export function listTablets(data: PatchData): TabletBase[] {
   return [...data.bases.values()]
     .filter((b) => b.category === TABLET_CATEGORY)
@@ -71,12 +90,12 @@ export function listTablets(data: PatchData): TabletBase[] {
         return ids
           .map((id): TabletMod => {
             const mod = resolveMod(data, id);
-            return { id, text: mod.text ?? id, side: type, share: mod.tiers[0]!.weight / total, seen: seenOf(id) };
+            return { id, text: mod.text ?? id, side: type, share: mod.tiers[0]!.weight / total, seen: seenOf(id), estimated: !(id in morce.weights) };
           })
           .sort((x, y) => y.share - x.share);
       };
       return {
-        id: b.id, name: b.name,
+        id: b.id, name: b.name, counted: b.id in morce.tablets,
         prefixes: side(b.pools.normal.prefixes, 'prefix'),
         suffixes: side(b.pools.normal.suffixes, 'suffix'),
       };
@@ -196,11 +215,14 @@ export function tradeStatsFor(mods: readonly (string | WatchMod)[]): TradeStat[]
   const table = (tradeStats as { stats: Record<string, TradeStat> }).stats;
   return mods.map(asMod).flatMap((m) => {
     const stat = table[m.id];
-    if (!stat) return [];
+    if (!stat || stat.ids.length === 0) return [];
     const value = { ...(m.min === undefined ? {} : { min: m.min }), ...(m.max === undefined ? {} : { max: m.max }) };
     return [Object.keys(value).length > 0 ? { ...stat, value } : stat];
   });
 }
+
+/** True when no trade id is known for one of these: the search leaves it out, and has to say so. */
+export const searchLeavesOut = (mods: readonly (string | WatchMod)[]): boolean => tradeStatsFor(mods).length < mods.length;
 
 /** True when a search for these modifiers can also list a near-identical one (see `trade-stats.json`). */
 export const searchIsLoose = (mods: readonly (string | WatchMod)[]): boolean =>
@@ -250,6 +272,7 @@ const MOVE_NAMES: Record<string, [string, string]> = {
   transmute: ['Transmutation', 'Transmutations'],
   augment: ['Augmentation', 'Augmentations'],
   regal: ['Regal Orb', 'Regal Orbs'],
+  alchemy: ['Orb of Alchemy', 'Orbs of Alchemy'],
   exalt: ['Exalted Orb', 'Exalted Orbs'],
   chaos: ['Chaos Orb', 'Chaos Orbs'],
   annul: ['Annulment Orb', 'Annulment Orbs'],
@@ -275,23 +298,29 @@ export function summarizePlan(moves: Readonly<Record<string, number>>, start: St
  * The lines add up to exactly `plainCost + meanCost`, the spend the verdict shows: the replay bills each move
  * it plays as priced, its omen included (`spendByMove`), but not the Exalts that fill a finished tablet, which it
  * charges at the end, so those are the remainder — named as Exalts, counted from their price. A plain tablet is
- * bought for the first try, for each start over, and after each sale on the way.
+ * bought for the first try, for each start over, and after each sale on the way. Where a missed tablet
+ * sells (`miss`, never more than `plainCost`), each start over also brings that back: its own line, with a
+ * negative total, and `meanCost` — played with start overs at `plainCost − miss` — already counts it.
  */
 export function spendBreakdown(
   replay: {
     readonly movesPerCraft: Readonly<Record<string, number>>; readonly meanCost: number;
     readonly spendByMove: readonly { readonly label: string; readonly count: number; readonly spent: number }[];
   },
-  plainCost: number, exalt: number | undefined, start: StartKind = 'plain',
+  plainCost: number, exalt: number | undefined, start: StartKind = 'plain', miss = 0,
 ): CostLine[] {
   const moves = replay.movesPerCraft;
   const one = (count: number): 0 | 1 => (Math.abs(count - 1) < 0.05 ? 0 : 1);
   const tablets = 1 + (moves['restart'] ?? 0) + (moves['sell'] ?? 0);
   const lines: CostLine[] = [{ name: START_NAMES[start][one(tablets)], count: tablets, each: plainCost, total: tablets * plainCost, plain: true }];
+  const missed = moves['restart'] ?? 0;
+  if (miss > 0) {
+    lines.push({ name: `Sold back: missed ${START_NAMES[start][one(missed)]}`, count: missed, each: -miss, total: -missed * miss, back: true });
+  }
   for (const m of replay.spendByMove) {
     if (m.label === START_OVER || !(m.count > 0)) continue;
     // "Exalt + Omen of Sinistral Exaltation" → "Exalted Orbs + Omen of Sinistral Exaltation".
-    const name = m.label.replace(/\b(Transmute|Augment|Regal|Exalt|Chaos|Annul)\b/, (w) => MOVE_NAMES[w.toLowerCase()]![one(m.count)]);
+    const name = m.label.replace(/\b(Transmute|Augment|Regal|Alchemy|Exalt|Chaos|Annul)\b/, (w) => MOVE_NAMES[w.toLowerCase()]![one(m.count)]);
     lines.push({ name, count: m.count, each: m.spent / m.count, total: m.spent });
   }
   const counted = lines.reduce((a, l) => a + l.total, 0);
@@ -310,6 +339,9 @@ export function spendBreakdown(
  *
  *     price ≤ (income − orbs) / count
  *
+ * With missed tablets sold back (the `back` line), a price under what a miss fetches gets only that price
+ * back per miss, so there the line is (income − orbs) over the tablets NOT missed.
+ *
  * A floor, not an estimate: at any other price the plan re-optimises, and the plan the solver picks is
  * never dearer than the one held fixed — so at this price or less the craft pays for certain, and the
  * true line may sit a little higher. Undefined when no price makes it pay (the orbs alone cost more).
@@ -319,8 +351,11 @@ export function plainBreakEven(
 ): number | undefined {
   const plain = lines.find((l) => l.plain);
   if (!plain || !(plain.count > 0)) return undefined;
-  const orbs = spend - plain.total;
-  const most = (income - orbs) / plain.count;
+  const back = lines.find((l) => l.back);
+  let most = (income - (spend - plain.total)) / plain.count;
+  if (back && most < -back.each) {
+    most = (income - (spend - plain.total - back.total)) / (plain.count - back.count);
+  }
   return most > 0 ? most : undefined;
 }
 

@@ -16,9 +16,9 @@
 
 import type { AffixType, ItemState, Mod, PatchData, PlacedMod, Rarity } from '../../engine/src/types.ts';
 import { CURRENCY_FLOOR, FORGEMARK_FLOOR } from '../../engine/src/types.ts';
-import { familiesOf, familyAvailable, modTierWeight, resolveMod } from '../../engine/src/pool.ts';
+import { familiesOf, familyAvailable, floorFor, modTierWeight, resolveMod } from '../../engine/src/pool.ts';
 import {
-  ANCIENT_BONE_FLOOR, DESECRATION_OFFER_COUNT, desecrationOmenForMod, essenceRivals, lowestLevelMods,
+  ALCHEMY_MOD_COUNT, ANCIENT_BONE_FLOOR, DESECRATION_OFFER_COUNT, desecrationOmenForMod, essenceRivals, lowestLevelMods,
 } from '../../engine/src/probability.ts';
 import { limitsOf } from '../../engine/src/item.ts';
 import { CHAOS_FLOOR, QUALITAET_FAKTOR, type McAction } from './markovActions.ts';
@@ -67,6 +67,12 @@ export interface ReplayOptions {
    * Needs `valueOf` and `restartCost` in the context; without either, nothing is sold.
    */
   readonly sell?: readonly number[];
+  /**
+   * What the replacement for a SOLD item costs, where `restartCost` is less than that: a start over that
+   * sells what it leaves (a missed tablet) pays a fresh one less what the miss fetched, but a set sold at
+   * its own price was not also sold as a miss, so its replacement costs the whole price. Absent ⇒ `restartCost`.
+   */
+  readonly replaceCost?: number;
 }
 
 /** Crafts played whatever the clock says, so a share is never read off a handful of them. */
@@ -194,9 +200,15 @@ export function replayPolicy(ctx: ReplayContext, opts: ReplayOptions): ReplayRep
   /** A Forgemark as the plan plays it (`markovForgemark.ts`): mark, then reveal every mark at once. */
   const forgemark = (a: Extract<McAction, { readonly currency: 'forgemark' }>, item: ItemState): ItemState | undefined | 'nothing-rolls' => {
     const all = [...item.prefixes, ...item.suffixes];
-    if (item.rarity !== 'rare' || all.length < 4 || all.some((p) => p.fractured)) return undefined;
+    if (item.rarity !== 'rare' || all.some((p) => p.fractured)) return undefined;
     const plain = (arr: readonly PlacedMod[]): PlacedMod[] => arr.filter((p) => isJunk(p) && !isFlagged(p));
-    const marked = [...pickSome(plain(item.prefixes), a.markJp), ...pickSome(plain(item.suffixes), a.markJs)];
+    // The bone-placed mod when the move marks it: among the junk marks, or the blocked position's own mod below.
+    const flagged = a.markFlagged ? all.filter((p) => isFlagged(p) && isJunk(p)) : [];
+    const side = (arr: readonly PlacedMod[], n: number): PlacedMod[] => {
+      const own = arr.filter((p) => flagged.includes(p));
+      return [...own, ...pickSome(plain(arr), n - own.length)];
+    };
+    const marked = [...side(item.prefixes, a.markJp), ...side(item.suffixes, a.markJs)];
     if (marked.length !== a.markJp + a.markJs) return undefined;
     for (let i = 0; i < list.length; i++) {
       if ((a.markBlocked & bit(i)) === 0) continue;
@@ -289,7 +301,7 @@ export function replayPolicy(ctx: ReplayContext, opts: ReplayOptions): ReplayRep
   const given = (item: ItemState, mod: Mod, tierIndex: number, into: Rarity): ItemState => {
     const others = essenceRivals(data, start.base.pools.essence, mod).filter((m) => familyAvailable(data, item, m));
     const got = others.length === 0 ? mod : [mod, ...others][Math.floor(rng() * (others.length + 1))]!;
-    return place(item, got.type, { modId: got.id, tierName: got.tiers[tierIndex]!.name }, into);
+    return place(item, got.type, { modId: got.id, tierName: got.tiers[tierIndex]!.name, ...(got.fractures ? { fractured: true } : {}) }, into);
   };
 
   /**
@@ -313,6 +325,12 @@ export function replayPolicy(ctx: ReplayContext, opts: ReplayOptions): ReplayRep
         if (!eins) return 'nothing-rolls';
         return action.currency === 'exalt' && action.double ? add(eins, floor, side, into, undefined, merkmal) ?? eins : eins;
       }
+      case 'alchemy': {
+        // The item's own mods go, then four are rolled one after the other (`alchemyOutcomes`).
+        let it: ItemState = { ...item, rarity: 'rare', prefixes: [], suffixes: [] };
+        for (let k = 0; k < ALCHEMY_MOD_COUNT; k++) it = add(it, 0, undefined, 'rare') ?? it;
+        return it;
+      }
       case 'annul': {
         if (!action.light) return remove(item, action.side);
         // An Omen of Light takes the mod a Desecration placed, for certain (`lightOutcomes`).
@@ -326,11 +344,6 @@ export function replayPolicy(ctx: ReplayContext, opts: ReplayOptions): ReplayRep
         // what is left; if nothing can roll, the removal stands alone, exactly as `chaosOutcomes` has it.
         const mid = action.whittling ? remove(item, undefined, new Set(lowestLevelMods(data, item))) : remove(item, action.side);
         return add(mid, CHAOS_FLOOR[action.strength ?? 'base'], undefined, mid.rarity) ?? mid;
-      }
-      case 'alchemy': {
-        let neu: ItemState = { ...item, rarity: 'rare', prefixes: [], suffixes: [] };
-        for (let i = 0; i < 4; i++) neu = add(neu, 0, undefined, 'rare') ?? neu;
-        return neu;
       }
       case 'fracturing': {
         const alle = [...item.prefixes, ...item.suffixes];
@@ -404,10 +417,12 @@ export function replayPolicy(ctx: ReplayContext, opts: ReplayOptions): ReplayRep
     if (e) { e.count++; e.spent += spent; } else spendBy.set(k, { action: a, count: 1, spent });
   };
   // The sell rule: priced entries, and what starting over is worth — both fixed for the whole replay.
+  // After a sale the replacement is paid in full (`replaceCost`): the sold item fetched its own price.
+  const replacement = opts.replaceCost ?? restartCost;
   const sellAt = opts.sell && valueOf && restartCost !== undefined ? opts.sell : undefined;
   const startOver = sellAt ? (() => {
     const s0 = classifyStart(data, start, list, idxOf, blocks);
-    return restartCost! + (valueOf!(encode(s0.present, s0.blocked, s0.jp, s0.js, s0.flagged, s0.rarity)) ?? Infinity);
+    return replacement! + (valueOf!(encode(s0.present, s0.blocked, s0.jp, s0.js, s0.flagged, s0.rarity)) ?? Infinity);
   })() : Infinity;
   const sold = new Array<number>(watch.length).fill(0);
   let revenue = 0;
@@ -482,8 +497,8 @@ export function replayPolicy(ctx: ReplayContext, opts: ReplayOptions): ReplayRep
           const best = bestSale(full.item) ?? sale;
           sold[best[0]]! += 1;
           got += best[1];
-          cost += full.spent + restartCost!;
-          tally({ currency: 'restart', cost: restartCost! }, restartCost!);
+          cost += full.spent + replacement!;
+          tally({ currency: 'restart', cost: replacement! }, replacement!);
           moveCount.set('sell', (moveCount.get('sell') ?? 0) + 1);
           item = start;
           look();
@@ -660,7 +675,8 @@ const rollValue = (mod: Mod, tierName: string): number => {
 };
 
 /** Which tier the mod lands at, by tier weight inside the window — it decides present or blocked. */
-const pickTier = (mod: Mod, floor: number): string => {
+const pickTier = (mod: Mod, minimum: number): string => {
+  const floor = floorFor(mod, minimum, level);
   let r = rng() * modTierWeight(mod, floor, level);
   let last = '';
   for (const t of mod.tiers) {

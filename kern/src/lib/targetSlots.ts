@@ -49,6 +49,21 @@ export function slotsOf(targets: readonly TargetInput[], modById: ReadonlyMap<st
   return slots;
 }
 
+/**
+ * Whether a Magic item can hold the whole target: one prefix and one suffix at most, alternatives counting once.
+ * Reads the mods from the patch data, not a base's list, so it also answers for a craft about to be loaded.
+ */
+export function fitsOnMagic(targets: readonly TargetInput[], mods: ReadonlyMap<string, { readonly type: 'prefix' | 'suffix' }>): boolean {
+  const positions = { prefix: new Set<string>(), suffix: new Set<string>() };
+  for (const t of targets) {
+    const type = mods.get(t.modId)?.type;
+    // A modifier this patch does not have: say no, so nothing is promised about it.
+    if (!type) return false;
+    positions[type].add(t.slot === undefined ? t.modId : `slot ${t.slot}`);
+  }
+  return positions.prefix.size <= 1 && positions.suffix.size <= 1;
+}
+
 /** Slots in use per side — what the 3-per-side limit actually counts. */
 export function slotCounts(
   targets: readonly TargetInput[], modById: ReadonlyMap<string, EngineMod>,
@@ -206,13 +221,17 @@ export function whyNotAdd(
 
   // Families held by every OTHER slot. The slot being joined is exempt: its members are alternatives,
   // so they are meant to be mutually exclusive.
-  const taken = new Set<string>();
+  const taken = new Map<string, string>();
   for (const s of slots) {
     if (joining && s === joining) continue;
-    for (const i of s.members) for (const f of modFamilies(modById.get(targets[i]!.modId))) taken.add(f);
+    for (const i of s.members) {
+      const held = modById.get(targets[i]!.modId);
+      for (const f of modFamilies(held)) taken.set(f, held!.text);
+    }
   }
+  // Named by the modifier that holds the family: the family's own id is the data's, not a word the game shows.
   const clash = modFamilies(mod).find((f) => taken.has(f));
-  if (clash !== undefined) return `Family “${clash}” is already on the item — one mod per family`;
+  if (clash !== undefined) return `Can’t be on one item with “${taken.get(clash)}”`;
 
   // A CRAFTED modifier is an Essence, a Perfect Essence or an Alloy: the engine's source for the last
   // two is `perfect_essence`, and `isEssenceMod` counts all three together. 0.5.0 states the cap —

@@ -21,10 +21,11 @@ import { katalysatoren } from './katalysator.ts';
 import { fluxAuftrag, fluxFuer, type Flux } from './flux.ts';
 import { ZUERST_OHNE } from './loesen.ts';
 import { Methoden } from './Methoden.tsx';
-import { basisLink, einkauf, passt, schrittFuer, truhensuche, type Posten } from './suche.ts';
+import { FESTE_BASIS, basisLink, einkauf, passt, schrittFuer, truhensuche, type Posten } from './suche.ts';
 import {
   alsGenau, alsItem, auftrag, erfuellt, essenzenZu, freiePlaetze, handelsLink, liesItem, modVon, schwach, startStufe, waehlbar, wenigerZiele, zieleAus, zuViel, type Genau,
   type GelesenesItem, type Seite, type Stufe, type Ziel,
+  hatFesten,
 } from './logik.ts';
 import { ausgang, grund, haeufig, handgriff, kosten, orbName, kostenMitGrenze, kurzname, prozent, SELTENHEIT, type Kurse } from './deutsch.ts';
 
@@ -63,7 +64,7 @@ const ansicht = (): string | undefined => (history.state as { auswahl?: string }
 const FRAGE = 'frage-';
 /** Welche Frage des Fragebogens der Verlauf gerade zeigt. */
 const frageJetzt = (): Frage | null => (ansicht()?.startsWith(FRAGE) ? ansicht()!.slice(FRAGE.length) as Frage : null);
-interface Gespeichert { text?: string; ziele?: Ziel[]; gewuenscht?: boolean; genau?: Genau; craftId?: string | null; arten?: Arten; kauf?: Kauf; ausgaben?: number[]; basisPreis?: string; entwurf?: string }
+interface Gespeichert { text?: string; ziele?: Ziel[]; gewuenscht?: boolean; genau?: Genau; craftId?: string | null; arten?: Arten; kauf?: Kauf; ausgaben?: number[]; basisPreis?: string; ersatz?: string; entwurf?: string }
 const gespeichert = ((): Gespeichert => {
   try { return JSON.parse(localStorage.getItem(SPEICHER) ?? '{}') as Gespeichert; } catch { return {}; }
 })();
@@ -72,20 +73,23 @@ const gespeichert = ((): Gespeichert => {
 const handgemacht = (i: GelesenesItem | null): boolean => i !== null && i.seltenheit !== 'normal' && vonHand(i);
 /** Von welcher Ansicht aus das Item geöffnet wurde. Danach heißt der Knopf zurück. */
 const herkunft = (): string | null => (history.state as { von?: string } | null)?.von ?? null;
+/** Ein loses Item kommt auch im Plan ab Weiß vor, und nur der weiß, wann sich Neuanfangen lohnt. */
+const auchAbWeiss = (i: GelesenesItem): boolean => i.seltenheit !== 'normal' && !hatFesten(i);
 /** Was „Rückgängig“ nach dem Zurücksetzen wiederbringt. */
-interface Vorher { text: string; ziele: readonly Ziel[]; gewuenscht: boolean; genau: Genau; craftId: string | null; kauf: Kauf; ausgaben: readonly number[]; basisPreis: string; fragen: string | null }
+interface Vorher { text: string; ziele: readonly Ziel[]; gewuenscht: boolean; genau: Genau; craftId: string | null; kauf: Kauf; ausgaben: readonly number[]; basisPreis: string; ersatz: string; fragen: string | null }
 
 const zahlAus = (s: string): number | undefined => {
   const n = Number(s.trim().replace(',', '.'));
   return s.trim() !== '' && Number.isFinite(n) && n >= 0 ? n : undefined;
 };
 
-const signaturVon = (item: GelesenesItem, ziele: readonly Ziel[], basisPreis: number, genau: Genau): string =>
-  JSON.stringify([item.baseId, item.level, genau, ziele, item.seltenheit === 'normal' ? basisPreis : 0]);
+/** Bei einem festen Mod zählt statt der weißen Basis, was dasselbe Item noch einmal kostet. */
+const signaturVon = (item: GelesenesItem, ziele: readonly Ziel[], basisPreis: number, genau: Genau, ersatz?: number): string =>
+  JSON.stringify([item.baseId, item.level, genau, ziele, ...(hatFesten(item) ? ['fest', ersatz ?? null] : [basisPreis])]);
 const craftVon = (item: GelesenesItem, ziele: readonly Ziel[], genau: Genau): string => JSON.stringify([item.baseId, item.level, genau, ziele]);
 /** Ein Plan ab Weiß gilt weiter, wenn aus der weißen Basis ein blaues oder seltenes Item geworden ist. */
 const gilt = (plan: Plan | null, item: GelesenesItem, ziele: readonly Ziel[], signatur: string, genau: Genau): boolean =>
-  plan !== null && (plan.signatur === signatur || (plan.abWeiss && plan.markov.routes !== undefined && item.seltenheit !== 'normal' && plan.craft === craftVon(item, ziele, genau)));
+  plan !== null && (plan.signatur === signatur || (plan.abWeiss && plan.markov.routes !== undefined && auchAbWeiss(item) && plan.craft === craftVon(item, ziele, genau)));
 
 export function App() {
   const [eng, setEng] = useState<Engine | null>(null);
@@ -111,6 +115,11 @@ export function App() {
   const [streuung, setStreuung] = useState<{ sig: string; posten: Posten[]; prozente: readonly number[] } | null>(null);
   const [meldung, setMeldung] = useState<string | null>(null);
   const [basisPreis, setBasisPreis] = useState(gespeichert.basisPreis ?? '1');
+  /** Was dieselbe Basis mit dem festen Mod noch einmal kostet. Leer heißt: Es gibt nur diese eine. */
+  const [ersatzText, setErsatzText] = useState(gespeichert.ersatz ?? '');
+  /** Was derselbe Wunsch ab einer weißen Basis kostet, wenn auf dem Item ein Mod festsitzt. */
+  const [weissKosten, setWeissKosten] = useState<{ sig: string; kosten: number } | null>(null);
+  const weisser = useRef<Worker | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
   /** Der jeweils andere der beiden Wege, im Hintergrund gerechnet, damit beide Preise dastehen. */
   const [zweit, setZweit] = useState<Plan | null>(null);
@@ -153,12 +162,13 @@ export function App() {
   }, []);
 
   // ── Ein Item kommt herein, kopiert im Spiel oder von Hand eingefügt ────────
-  const jetzt = useRef({ item, ziele, plan, text, ort, basisPreis, start, genau });
-  jetzt.current = { item, ziele, plan, text, ort, basisPreis, start, genau };
+  const jetzt = useRef({ item, ziele, plan, text, ort, basisPreis, ersatzText, start, genau });
+  jetzt.current = { item, ziele, plan, text, ort, basisPreis, ersatzText, start, genau };
 
   /** Ein Schritt ist gemacht: seine Kosten zählen, und der Plan steht beim neuen Zustand. */
   const weiter = useCallback((nach: string | null) => {
-    const { plan: p, ort: o, basisPreis: b } = jetzt.current;
+    const { plan: p, ort: o, item: i, basisPreis, ersatzText: e } = jetzt.current;
+    const b = i && hatFesten(i) ? e : basisPreis;
     if (!eng || !p) return;
     const hier = o.at(-1) ?? p.ab ?? p.markov.nodes.find((n) => n.isStart)?.key;
     const n = hier ? stepFor(eng, p.markov, hier)?.nodes[0] : undefined;
@@ -196,7 +206,7 @@ export function App() {
         const wo = locateItem(eng, vorher.plan.markov, alsItem(l.item));
         if (wo.ok && wo.level === undefined) {
           // Genau das beschriebene Item, jetzt aus dem Spiel kopiert: noch kein Schritt.
-          if (veraendert && vorher.ort.length === 0 && wo.key === vorher.plan.ab) { setMeldung(null); return; }
+          if (veraendert && vorher.ort.length === 0 && wo.key === vorher.plan.ab && handgemacht(vorher.item)) { setMeldung(null); return; }
           // Die eben gekaufte Basis zu kopieren ist noch kein Schritt, sie steht nur genauer da als beim Aussuchen.
           if (veraendert && vorher.start && vorher.ort.length === 1 && vorher.item?.seltenheit === 'normal') setOrt([wo.key]);
           else if (veraendert) weiter(wo.key);
@@ -269,9 +279,9 @@ export function App() {
   };
 
   /** „Schon drauf“ an- oder abwählen. Die Stufe gehört dann dem Mod auf dem Item. */
-  const draufSetzen = (z: Ziel, drauf: boolean): void => {
+  const draufSetzen = (z: Ziel, drauf: boolean, fest = false): void => {
     if (!eng || !item) return;
-    const mods = [...item.mods.filter((m) => m.modId !== z.modId).map((m) => ({ modId: m.modId, tier: m.tier })), ...(drauf ? [z] : [])];
+    const mods = [...item.mods.filter((m) => m.modId !== z.modId).map((m) => ({ modId: m.modId, tier: m.tier, fest: m.fest })), ...(drauf ? [{ ...z, fest }] : [])];
     annehmen(eigenText(eng, item, mods), ziele.map((x) => (x.modId === z.modId ? z : x)));
     setGewuenscht(true);
   };
@@ -286,13 +296,13 @@ export function App() {
     fluxer.current?.terminate();
     setZweit(null); setGenau(false); setCraftId(null); wiederOrt.current = null;
     zuletztGeteilt.current = '';
-    setText(''); setEntwurf(''); setItem(null); setZiele([]); setGewuenscht(false); setKauf(LEER); setAusgaben([]); setBasisPreis('1');
+    setText(''); setEntwurf(''); setItem(null); setZiele([]); setGewuenscht(false); setKauf(LEER); setAusgaben([]); setBasisPreis('1'); setErsatzText(''); setWeissKosten(null); weisser.current?.terminate();
     setPlan(null); setOrt([]); setStart(null); setLauf({ art: 'ruht' }); setStreuung(null); setMeldung(null); setAuswahl(null); setVon(null);
   }, []);
   const zuruecksetzen = (): void => {
     let fragenStand: string | null = null;
     try { fragenStand = localStorage.getItem(FRAGENSPEICHER); localStorage.removeItem(FRAGENSPEICHER); } catch { /* dann ohne */ }
-    setVorher({ text, ziele, gewuenscht, genau, craftId, kauf, ausgaben, basisPreis, fragen: fragenStand });
+    setVorher({ text, ziele, gewuenscht, genau, craftId, kauf, ausgaben, basisPreis, ersatz: ersatzText, fragen: fragenStand });
     leeren();
     history.replaceState(null, '');
     setAusruestung(false); setFrage(null); setHinein(false); setDaheim(LEISTE === null);
@@ -303,7 +313,7 @@ export function App() {
     if (!vorher) return;
     if (vorher.fragen !== null) try { localStorage.setItem(FRAGENSPEICHER, vorher.fragen); } catch { /* dann ohne */ }
     annehmen(vorher.text, vorher.ziele);
-    setGewuenscht(vorher.gewuenscht); setGenau(vorher.genau); setCraftId(vorher.craftId); setKauf(vorher.kauf); setAusgaben(vorher.ausgaben); setBasisPreis(vorher.basisPreis);
+    setGewuenscht(vorher.gewuenscht); setGenau(vorher.genau); setCraftId(vorher.craftId); setKauf(vorher.kauf); setAusgaben(vorher.ausgaben); setBasisPreis(vorher.basisPreis); setErsatzText(vorher.ersatz);
     setVorher(null);
     zumTeil();
   };
@@ -341,8 +351,8 @@ export function App() {
   }, [eng, annehmen]);
 
   useEffect(() => {
-    try { localStorage.setItem(SPEICHER, JSON.stringify({ text, ziele, gewuenscht, genau, craftId, arten, kauf, ausgaben, basisPreis, entwurf })); } catch { /* voller Speicher: dann eben ohne */ }
-  }, [text, ziele, gewuenscht, genau, craftId, arten, kauf, ausgaben, basisPreis, entwurf]);
+    try { localStorage.setItem(SPEICHER, JSON.stringify({ text, ziele, gewuenscht, genau, craftId, arten, kauf, ausgaben, basisPreis, ersatz: ersatzText, entwurf })); } catch { /* voller Speicher: dann eben ohne */ }
+  }, [text, ziele, gewuenscht, genau, craftId, arten, kauf, ausgaben, basisPreis, ersatzText, entwurf]);
 
   useEffect(() => {
     if (!eng || OEFFENTLICH) return;
@@ -378,10 +388,11 @@ export function App() {
 
   // ── Rechnen, sobald etwas fehlt ────────────────────────────────────────────
   const preis = zahlAus(basisPreis) ?? 0;
+  const ersatz = zahlAus(ersatzText);
   const offen = item ? ziele.filter((z) => !erfuellt(item, z)) : [];
   /** Bei „genau mein Item“ ist auch ein überzähliger Mod noch Arbeit. */
   const rest = offen.length + (item && genau && ziele.length > 0 ? zuViel(item, ziele, genau) : 0);
-  const signatur = item ? signaturVon(item, ziele, preis, genau) : '';
+  const signatur = item ? signaturVon(item, ziele, preis, genau, ersatz) : '';
 
   // ── Gespeicherte Crafts ────────────────────────────────────────────────────
   const craftsSetzen = (l: readonly Craft[]): void => {
@@ -391,7 +402,7 @@ export function App() {
   };
   const craftJetzt = (id: string): Craft | null => (!eng || !item ? null : {
     id, name: item.name, mods: ziele.map((z) => `${kurzname(modVon(eng, item, z.modId)?.text ?? z.modId)} T${z.tier}`).join(', '), fertig: ziele.length - offen.length, zeit: Date.now(),
-    text, ziele, gewuenscht, genau, kauf, ausgaben, basisPreis, signatur, ort: wiederOrt.current?.ort ?? ort,
+    text, ziele, gewuenscht, genau, kauf, ausgaben, basisPreis, ersatz: ersatzText, signatur, ort: wiederOrt.current?.ort ?? ort,
   });
   const craftSpeichern = (): void => {
     const id = `${Date.now()}`;
@@ -406,7 +417,7 @@ export function App() {
     wiederOrt.current = c.ort.length > 0 ? { signatur: c.signatur, ort: c.ort } : null;
     annehmen(c.text, c.ziele);
     setPlan(null); setZweit(null); setOrt([]); setStart(null); setVorher(null);
-    setGewuenscht(c.gewuenscht); setGenau(c.genau); setKauf(c.kauf as Kauf); setAusgaben(c.ausgaben); setBasisPreis(c.basisPreis);
+    setGewuenscht(c.gewuenscht); setGenau(c.genau); setKauf(c.kauf as Kauf); setAusgaben(c.ausgaben); setBasisPreis(c.basisPreis); setErsatzText(c.ersatz ?? '');
     setCraftId(c.id);
     zumTeil();
     scrollTo(0, 0);
@@ -422,7 +433,7 @@ export function App() {
     const neu = einsortieren(da, c);
     craftsAblegen(neu);
     setCrafts(neu);
-  }, [craftId, item, text, ziele, gewuenscht, genau, kauf, ausgaben, basisPreis, ort]);
+  }, [craftId, item, text, ziele, gewuenscht, genau, kauf, ausgaben, basisPreis, ersatzText, ort]);
 
   /** Den fertigen Plan im Hintergrund durchwürfeln: daraus kommen Einkaufsliste und Streuung. */
   const wuerfeln = useCallback((i: GelesenesItem, z: readonly Ziel[], sig: string, g: Genau, flux?: Flux) => {
@@ -432,16 +443,16 @@ export function App() {
     wuerfler.current = w;
     w.onmessage = (e: MessageEvent<Antwort>) => {
       const a = e.data;
-      if (a.art === 'bereit') { w.postMessage({ ...(flux ? fluxAuftrag(eng, i, z, flux, preis, 'normal', g) : auftrag(eng, i, z, preis, 'normal', g)), playOut: true }); return; }
+      if (a.art === 'bereit') { w.postMessage({ ...(flux ? fluxAuftrag(eng, i, z, flux, preis, 'normal', g, ersatz) : auftrag(eng, i, z, preis, 'normal', g, ersatz)), playOut: true }); return; }
       if (a.art === 'fortschritt') return;
       w.terminate();
       if (a.art !== 'fertig' || a.ergebnis.kind === 'method') return;
       const r = a.ergebnis.markov.replay;
       if (!r) return;
-      const posten = einkauf(eng, i.baseId, r, essenzenZu(eng, i, z), i.seltenheit === 'normal' ? preis : null);
+      const posten = einkauf(eng, i.baseId, r, essenzenZu(eng, i, z), i.seltenheit === 'normal' ? preis : null, hatFesten(i) ? FESTE_BASIS : undefined);
       setStreuung({ sig, posten: flux ? [...posten, { name: flux.name, anzahl: 1, summe: flux.preis }] : posten, prozente: r.costPercentiles.map((p) => p + (flux?.preis ?? 0)) });
     };
-  }, [eng, preis]);
+  }, [eng, preis, ersatz]);
 
   /** Rechnet still den anderen der beiden Wege. Findet sich keiner, steht dort kein Preis, und ein Tipp rechnet ihn richtig. */
   const vergleichen2 = useCallback((i: GelesenesItem, z: readonly Ziel[], g: Genau) => {
@@ -450,19 +461,19 @@ export function App() {
     if (!eng || !frei || LEISTE !== null || frei.prefixes + frei.suffixes === 0) return;
     const w = new Worker(new URL('./rechner.worker.ts', import.meta.url), { type: 'module' });
     vergleicher.current = w;
-    const von: GelesenesItem = handgemacht(i) ? { ...i, seltenheit: 'normal', mods: [] } : i;
+    const von: GelesenesItem = auchAbWeiss(i) ? { ...i, seltenheit: 'normal', mods: [] } : i;
     w.onmessage = (e: MessageEvent<Antwort>) => {
       const a = e.data;
-      if (a.art === 'bereit') { w.postMessage(auftrag(eng, von, z, preis, 'normal', g)); return; }
+      if (a.art === 'bereit') { w.postMessage(auftrag(eng, von, z, preis, 'normal', g, ersatz)); return; }
       if (a.art === 'fortschritt') return;
       w.terminate();
       if (a.art !== 'fertig' || a.ergebnis.kind === 'method' || !a.ergebnis.markov.routes) return;
       const r = a.ergebnis;
       const wo = von === i ? null : locateItem(eng, r.markov, alsItem(i));
       if (wo && !(wo.ok && wo.level === undefined)) return;
-      setZweit({ ...(wo?.ok ? { ab: wo.key } : {}), signatur: signaturVon(i, z, preis, g), craft: craftVon(i, z, g), abWeiss: von.seltenheit === 'normal', markov: r.markov, wege: r.kind === 'item' ? r.plan : r.result, stufe: 'normal', ohneForgemarks: a.ohneForgemarks });
+      setZweit({ ...(wo?.ok ? { ab: wo.key } : {}), signatur: signaturVon(i, z, preis, g, ersatz), craft: craftVon(i, z, g), abWeiss: von.seltenheit === 'normal', markov: r.markov, wege: r.kind === 'item' ? r.plan : r.result, stufe: 'normal', ohneForgemarks: a.ohneForgemarks });
     };
-  }, [eng, preis]);
+  }, [eng, preis, ersatz]);
 
   /** Rechnet still denselben Wunsch mit einem Flux am Ende. Angeboten wird er nur, wenn er billiger ist. */
   const fluxRechnen = useCallback((i: GelesenesItem, z: readonly Ziel[], g: Genau) => {
@@ -474,12 +485,28 @@ export function App() {
     fluxer.current = w;
     w.onmessage = (e: MessageEvent<Antwort>) => {
       const a = e.data;
-      if (a.art === 'bereit') { w.postMessage(fluxAuftrag(eng, i, z, flux, preis, 'normal', g)); return; }
+      if (a.art === 'bereit') { w.postMessage(fluxAuftrag(eng, i, z, flux, preis, 'normal', g, ersatz)); return; }
       if (a.art === 'fortschritt') return;
       w.terminate();
       if (a.art !== 'fertig' || a.ergebnis.kind === 'method' || !a.ergebnis.markov.routes || a.ergebnis.markov.bound === 'lower') return;
       const r = a.ergebnis;
-      setMitFlux({ flux, signatur: signaturVon(i, z, preis, g), craft: craftVon(i, z, g), abWeiss: i.seltenheit === 'normal', markov: r.markov, wege: r.kind === 'item' ? r.plan : r.result, stufe: 'normal', ohneForgemarks: a.ohneForgemarks });
+      setMitFlux({ flux, signatur: signaturVon(i, z, preis, g, ersatz), craft: craftVon(i, z, g), abWeiss: i.seltenheit === 'normal', markov: r.markov, wege: r.kind === 'item' ? r.plan : r.result, stufe: 'normal', ohneForgemarks: a.ohneForgemarks });
+    };
+  }, [eng, preis, ersatz]);
+
+  /** Der feste Mod ist nicht immer ein Vorteil: was derselbe Wunsch ab einer weißen Basis kosten würde. */
+  const weissRechnen = useCallback((i: GelesenesItem, z: readonly Ziel[], g: Genau, sig: string) => {
+    weisser.current?.terminate();
+    if (!eng || LEISTE !== null || !hatFesten(i)) return;
+    const w = new Worker(new URL('./rechner.worker.ts', import.meta.url), { type: 'module' });
+    weisser.current = w;
+    w.onmessage = (e: MessageEvent<Antwort>) => {
+      const a = e.data;
+      if (a.art === 'bereit') { w.postMessage(auftrag(eng, { ...i, seltenheit: 'normal', mods: [] }, z, preis, 'normal', g)); return; }
+      if (a.art === 'fortschritt') return;
+      w.terminate();
+      if (a.art !== 'fertig' || a.ergebnis.kind === 'method' || !a.ergebnis.markov.routes || a.ergebnis.markov.bound === 'lower') return;
+      setWeissKosten({ sig, kosten: a.ergebnis.markov.expectedCost + preis });
     };
   }, [eng, preis]);
 
@@ -489,18 +516,18 @@ export function App() {
     arbeiter.current?.terminate();
     const w = new Worker(new URL('./rechner.worker.ts', import.meta.url), { type: 'module' });
     arbeiter.current = w;
-    // Ein beschriebenes Item trägt nur Wünsche. Der Plan ab Weiß kennt diesen Zustand schon und ist viel schneller
-    // fertig als eine eigene Rechnung ab Blau. Nur wenn er dort nicht vorkommt, wird direkt gerechnet.
-    const abWeiss = handgemacht(i) && !direkt;
+    // Der Plan ab Weiß kennt ein loses Item schon als Zwischenstand. Nur dort darf es aufgegeben werden, wenn eine neue
+    // Basis billiger kommt. Kommt es dort nicht vor, oder sitzt ein Mod fest, wird direkt gerechnet.
+    const abWeiss = auchAbWeiss(i) && !direkt;
     const von: GelesenesItem = abWeiss ? { ...i, seltenheit: 'normal', mods: [] } : i;
-    const sig = signaturVon(i, z, preis, g);
+    const sig = signaturVon(i, z, preis, g, ersatz);
     const grob = stufe === 'kurz' && z.length >= 3;
     setLauf({ art: 'rechnet', anteil: 0, stufe });
     const fertig = (l: Lauf): void => { w.terminate(); if (arbeiter.current === w) { arbeiter.current = null; setLauf(l); } };
     w.onerror = () => fertig({ art: 'fehler', text: 'Die Rechnung ist abgebrochen.' });
     w.onmessage = (e: MessageEvent<Antwort>) => {
       const a = e.data;
-      if (a.art === 'bereit') { w.postMessage({ ...auftrag(eng, von, z, preis, stufe, g), ...(grob ? { excluded: ZUERST_OHNE } : {}) }); return; }
+      if (a.art === 'bereit') { w.postMessage({ ...auftrag(eng, von, z, preis, stufe, g, ersatz), ...(grob ? { excluded: ZUERST_OHNE } : {}) }); return; }
       if (a.art === 'fortschritt') { setLauf({ art: 'rechnet', anteil: a.anteil, stufe }); return; }
       if (a.art === 'fehler' && abWeiss) { fertig({ art: 'ruht' }); rechnen(stufe, true); return; }
       if (a.art === 'fehler') { fertig({ art: 'fehler', text: grund(a.text) }); return; }
@@ -531,9 +558,10 @@ export function App() {
         if (m.routes && !abWeiss) wuerfeln(i, z, sig, g);
         if (verglichen.current !== sig) { verglichen.current = sig; vergleichen2(i, z, !g); }
         fluxRechnen(i, z, g);
+        weissRechnen(i, z, g, sig);
       }
     };
-  }, [eng, preis, wuerfeln, vergleichen2, fluxRechnen]);
+  }, [eng, preis, ersatz, wuerfeln, vergleichen2, fluxRechnen, weissRechnen]);
 
   useEffect(() => {
     if (!item || gilt(plan, item, ziele, signatur, genau)) return;
@@ -544,6 +572,7 @@ export function App() {
     vergleicher.current?.terminate();
     verglichen.current = '';
     fluxer.current?.terminate();
+    weisser.current?.terminate();
     setPlan(null);
     setZweit(null);
     if (rest === 0) return;
@@ -618,21 +647,24 @@ export function App() {
   );
   // Beide Wege stehen zur Wahl, solange noch kein Schritt gemacht ist. Danach gilt der gewählte.
   const frei = item ? freiePlaetze(eng, item, ziele) : { prefixes: 0, suffixes: 0 };
+  /** Was der Plan ab diesem Item noch kostet, auch wenn er ab Weiß gerechnet ist. */
+  const restVon = (p: Plan): number => (p.ab === undefined ? p.markov.expectedCost : stepFor(eng, p.markov, p.ab)?.nodes[0]?.expectedCost ?? Infinity);
   const preisVon = (g: Genau): number | null => {
     if (!item) return null;
-    const p = [plan, zweit].find((x) => x?.markov.routes && x.signatur === signaturVon(item, ziele, preis, g));
+    const p = [plan, zweit].find((x) => x?.markov.routes && x.signatur === signaturVon(item, ziele, preis, g, ersatz));
     if (!p) return null;
-    const k = p.ab === undefined ? p.markov.expectedCost + (p.abWeiss ? preis : 0) : stepFor(eng, p.markov, p.ab)?.nodes[0]?.expectedCost;
-    return k !== undefined && Number.isFinite(k) ? k + (p.flux?.preis ?? 0) : null;
+    const k = restVon(p) + (p.ab === undefined && p.abWeiss ? preis : 0);
+    return Number.isFinite(k) ? k + (p.flux?.preis ?? 0) : null;
   };
   const umstellen = (g: Genau): void => {
     if (!item || g === genau) return;
-    if (zweit && zweit.signatur === signaturVon(item, ziele, preis, g)) {
+    if (zweit && zweit.signatur === signaturVon(item, ziele, preis, g, ersatz)) {
       const alt = plan?.flux ? mitFlux : plan;
       arbeiter.current?.terminate(); arbeiter.current = null; setLauf({ art: 'ruht' });
       setPlan(zweit);
       setZweit(alt?.markov.routes ? alt : null);
-      if (!handgemacht(item)) { wuerfeln(item, ziele, zweit.signatur, g); fluxRechnen(item, ziele, g); }
+      if (zweit.ab === undefined) wuerfeln(item, ziele, zweit.signatur, g);
+      fluxRechnen(item, ziele, g);
     }
     setGenau(g);
   };
@@ -651,16 +683,24 @@ export function App() {
     wuerfeln(item, ziele, mitFlux.signatur, genau, mitFlux.flux);
     scrollTo(0, 0);
   };
-  const fluxwahl = nurFlux?.nurNoch && !(plan?.markov.routes && plan.markov.expectedCost < nurFlux.preis) ? (
+  const fluxwahl = nurFlux?.nurNoch && !(plan?.markov.routes && restVon(plan) < nurFlux.preis) ? (
     <div className="fluxwahl">
       <p><b>Es fehlt nur noch {nurFlux.name}, rund {kosten(nurFlux.preis, kurse)}.</b> Er macht aus der anderen Resistenz auf dem Item {nurFlux.art} Resistance. Der Weg darunter ist der ohne Flux.</p>
     </div>
   ) : item && plan?.flux && mitFlux && !mitFlux.flux && mitFlux.signatur === signatur && ort.length === 0 && offen.length > 0 ? (
     <button type="button" className="neben" onClick={fluxTauschen}>Doch ohne {plan.flux.name} craften</button>
-  ) : item && plan?.markov.routes && !plan.flux && mitFlux?.flux && lauf.art === 'ruht' && ort.length === 0 && !start && offen.length > 0 && fluxKosten < plan.markov.expectedCost * 0.97 && (
+  ) : item && plan?.markov.routes && !plan.flux && mitFlux?.flux && lauf.art === 'ruht' && ort.length === 0 && !start && offen.length > 0 && fluxKosten < restVon(plan) * 0.97 && (
     <div className="fluxwahl">
-      <p><b>Mit {mitFlux.flux.name} rund {kosten(plan.markov.expectedCost - fluxKosten, kurse)} billiger.</b> Unterwegs darf Fire, Cold oder Lightning Resistance kommen, zum Schluss macht der Flux {mitFlux.flux.art} daraus. Zusammen rund {kosten(fluxKosten + (mitFlux.abWeiss ? preis : 0), kurse)}.</p>
+      <p><b>Mit {mitFlux.flux.name} rund {kosten(restVon(plan) - fluxKosten, kurse)} billiger.</b> Unterwegs darf Fire, Cold oder Lightning Resistance kommen, zum Schluss macht der Flux {mitFlux.flux.art} daraus. Zusammen rund {kosten(fluxKosten + (mitFlux.abWeiss ? preis : 0), kurse)}.</p>
       <button type="button" className="neben" onClick={fluxTauschen}>Diesen Weg nehmen</button>
+    </div>
+  );
+  const abWeissBilliger = item && hatFesten(item) && plan?.markov.routes && weissKosten?.sig === signatur && ort.length === 0 && offen.length > 0
+    && weissKosten.kosten < restVon(plan) * 0.97 ? weissKosten.kosten : null;
+  const weisswahl = item && abWeissBilliger !== null && (
+    <div className="fluxwahl">
+      <p><b>Mit einer weißen Basis kostet derselbe Wunsch rund {kosten(abWeissBilliger, kurse)}.</b> Das ist weniger als der Weg mit diesem Item.{ersatz === undefined && ' Kannst du so ein Item nachkaufen, trag unten seinen Preis ein, dann darf der Weg es aufgeben.'}</p>
+      <button type="button" className="neben" onClick={() => { setAusgaben([]); annehmen(eigenText(eng, item, []), ziele); setGewuenscht(true); scrollTo(0, 0); }}>Weg ab weißer Basis zeigen</button>
     </div>
   );
   const kopfzeile = item && (
@@ -684,7 +724,7 @@ export function App() {
   const ergebnis = item && (
     <Ergebnis eng={eng} item={item} ziele={ziele} genau={genau} offen={rest} hatZiele={ziele.length > 0} gewuenscht={gewuenscht} plan={plan} ort={ort} weiter={weiter} zurueck={zurueck} ausgaben={ausgaben} essenzen={essenzenZu(eng, item, ziele)}
       stand={(rest) => <Zwischenstand ausgaben={ausgaben} rest={rest} kauf={kaufpreis} kurse={kurse} neuZaehlen={() => setAusgaben([])} />} lauf={lauf} kurse={kurse}
-      rechnen={rechnen} preis={preis} weniger={wenigerZiele(item, ziele)} setZiele={setZiele}
+      rechnen={rechnen} preis={hatFesten(item) ? ersatz ?? 0 : preis} weniger={wenigerZiele(item, ziele)} setZiele={setZiele}
       kaufLink={handel && basis.league && offen.length > 0 ? handelsLink(eng, handel, item, ziele, basis.league).url : undefined} />
   );
   const auswahlblatt = item && auswahl && (
@@ -768,6 +808,7 @@ export function App() {
           {gestartet}
           {wegwahl}
           {fluxwahl}
+          {weisswahl}
           {ergebnis}
           {(startwahl || liste || kaufen) && <details className="anderes preise"><summary>Einkaufsliste, Anfang vergleichen, fertig kaufen</summary>{startwahl}{liste}{kaufen}</details>}
         </section>
@@ -779,7 +820,11 @@ export function App() {
               <Kopieren text={truhensuche([item.basis])} name="Suchtext für die Truhe" />
             </div>
           )}
-          {item.seltenheit === 'normal' && (
+          {hatFesten(item) ? (
+            <label className="zeile">So ein Item mit dem Fractured Mod noch einmal kaufen kostet (leer: du hast nur dieses)
+              <span><input inputMode="decimal" value={ersatzText} onChange={(e) => setErsatzText(e.target.value)} /> Exalted</span>
+            </label>
+          ) : (
             <label className="zeile">Eine weiße Basis kostet dich
               <span><input inputMode="decimal" value={basisPreis} onChange={(e) => setBasisPreis(e.target.value)} /> Exalted</span>
             </label>
@@ -833,7 +878,7 @@ function Einfuegen({ wert, setzen, annehmen }: { wert: string; setzen: (s: strin
 }
 
 function ItemKarte({ eng, item, ziele, setZiele, draufSetzen, oeffnen }: {
-  eng: Engine; item: GelesenesItem; ziele: readonly Ziel[]; setZiele: (z: readonly Ziel[]) => void; draufSetzen: (z: Ziel, drauf: boolean) => void; oeffnen: (s: Seite) => void;
+  eng: Engine; item: GelesenesItem; ziele: readonly Ziel[]; setZiele: (z: readonly Ziel[]) => void; draufSetzen: (z: Ziel, drauf: boolean, fest?: boolean) => void; oeffnen: (s: Seite) => void;
 }) {
   // Ein im Spiel kopiertes Item weiß selbst, was drauf ist. Nur ein beschriebenes fragt danach.
   const hand = vonHand(item);
@@ -853,14 +898,13 @@ function ItemKarte({ eng, item, ziele, setZiele, draufSetzen, oeffnen }: {
               <li key={z.modId} className={ok ? 'da' : 'fehlt'}>
                 <div className="modtext">
                   <span>{da ? da.zeile : modTextAtTier(mod, z.tier)}</span>
-                  <small>{ok && hand ? 'schon drauf, bleibt' : ok ? (da?.fest ? 'fest auf dem Item' : 'auf dem Item, bleibt') : da ? `auf dem Item, aber nur Stufe ${da.tier}` : `fehlt noch${QUELLE[mod.source] ?? ''}`}</small>
+                  <small>{ok && da?.fest ? 'fractured, sitzt für immer fest' : ok && hand ? 'schon drauf, bleibt' : ok ? 'auf dem Item, bleibt' : da ? `auf dem Item, aber nur Stufe ${da.tier}` : `fehlt noch${QUELLE[mod.source] ?? ''}`}</small>
                   {ok && da && z.tier === da.tier && schwach(mod, da, item.level) && (
                     <button className="textknopf" onClick={() => setZiele(ziele.map((x) => (x === z ? { ...x, tier: startStufe(mod, item.level) } : x)))}>Schwach, auf T{startStufe(mod, item.level)} anheben</button>
                   )}
-                  {hand && <Drauf name={kurzname(mod.text)} an={!!da} setzen={(an) => draufSetzen(z, an)} />}
                 </div>
                 <select aria-label={`Mindeststufe für ${kurzname(mod.text)}`} value={z.tier}
-                  onChange={(e) => (hand && da ? draufSetzen({ ...z, tier: Number(e.target.value) }, true) : setZiele(ziele.map((x) => (x === z ? { ...x, tier: Number(e.target.value) } : x))))}>
+                  onChange={(e) => (hand && da ? draufSetzen({ ...z, tier: Number(e.target.value) }, true, da.fest) : setZiele(ziele.map((x) => (x === z ? { ...x, tier: Number(e.target.value) } : x))))}>
                   {mod.tiers.filter((t) => t.ilvl <= item.level || t.display === z.tier).map((t) => (
                     <option key={t.display} value={t.display}>{`T${t.display}${t.display === 1 || (hand && da) ? '' : '+'}${t.range ? `  ${t.range}` : ''}`}</option>
                   ))}
@@ -869,12 +913,13 @@ function ItemKarte({ eng, item, ziele, setZiele, draufSetzen, oeffnen }: {
                   <button className="klein" aria-label={`${kurzname(mod.text)} ${da ? 'ist egal' : 'streichen'}`}
                     onClick={() => setZiele(ziele.filter((x) => x !== z))}>{da ? 'egal' : 'weg'}</button>
                 )}
+                {hand && <Drauf name={kurzname(mod.text)} an={!!da} fest={da?.fest === true} setzen={(an, fest) => draufSetzen(z, an, fest)} />}
               </li>
             );
           })}
           {egal.map((m) => (
-            <li key={m.modId} className="egal">
-              <div className="modtext"><span>{m.zeile}</span><small>egal, darf verschwinden</small></div>
+            <li key={m.modId} className={m.fest ? 'egal bleibt' : 'egal'}>
+              <div className="modtext"><span>{m.zeile}</span><small>{m.fest ? 'fractured, geht nicht mehr herunter' : 'egal, darf verschwinden'}</small></div>
               {drin.length < 3 && <button className="klein" onClick={() => setZiele([...ziele, { modId: m.modId, tier: m.tier }])}>behalten</button>}
             </li>
           ))}
