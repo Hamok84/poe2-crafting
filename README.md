@@ -7,7 +7,7 @@ Zeigt zu einem Item aus Path of Exile 2 den günstigsten Crafting-Weg, Schritt f
 ## So geht es
 
 1. Im Spiel mit der Maus über das Item fahren und Strg+Alt+C drücken. Das Spiel muss auf Englisch stehen.
-2. Den Text auf der Seite einfügen.
+2. Auf der Startseite „Item aus dem Spiel craften“ antippen und den Text einfügen.
 3. Antippen, welcher Mod noch drauf soll. Mods, die weg dürfen, auf „egal“ stellen.
 4. Die Seite nennt den nächsten Orb samt Omen, die Chance und die Kosten bis zum fertigen Item.
 5. Nach jedem Schritt das Item wieder kopieren und einfügen, oder antippen, was passiert ist.
@@ -30,7 +30,9 @@ Bei einer weißen Basis zeigt die Seite, wie viel eine gekaufte Basis mit fertig
 
 „Wunsch-Item zusammenstellen“ fragt nacheinander Item, Verteidigung, Basis und Mods ab. Angeboten werden nur Mods, die auf die gewählte Basis passen, mit Suche auf Deutsch und Englisch. Danach steht der Weg ab der weißen Basis da.
 
-„Charakter importieren“ liest einen Path-of-Building-Code und zeigt, welche Teile sich verbessern lassen.
+„Charakter importieren“ liest einen Path-of-Building-Code und zeigt die Ausrüstung angeordnet wie im Spiel. Tipp ein Teil an, dann siehst du seine Mods, freie Plätze und schwache Mods und kannst es craften.
+
+In der Windows-Version kommt der Charakter auch direkt aus Path of Building für PoE 2, dann mit den Bildern der Items. Die Bilder lädt der Browser vom Server des Spiels. Die Suche nach der günstigsten Verbesserung für Schaden oder Überleben (`app/schaden.ts`) braucht zusätzlich eine eigene Rechenumgebung und ist im Download nicht dabei.
 
 ## Fehler melden und Änderungen vorschlagen
 

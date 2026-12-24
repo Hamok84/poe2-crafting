@@ -9,17 +9,17 @@ import { join } from 'node:path';
 
 const ORT = join(import.meta.dirname, '..');
 const EICHEN = process.argv.includes('--eichen');
-/** Drei Teile mit eigenem Server und Browser laufen nebeneinander: das Auswahlfenster, breit und schmal. */
+/** Fünf Teile mit eigenem Server und Browser laufen nebeneinander: das Auswahlfenster, der Weg durch einen Craft und die übrigen Ansichten, beide breit und schmal. */
 const TEIL = EICHEN ? 1 : Number(process.argv[process.argv.indexOf('--teil') + 1]) || 0;
 if (!TEIL) {
-  const laeufe = await Promise.all([1, 2, 3].map((n) => new Promise((ende) => {
+  const laeufe = await Promise.all([1, 2, 3, 4, 5].map((n) => new Promise((ende) => {
     const k = spawn(process.execPath, [import.meta.filename, '--teil', String(n)], { windowsHide: true });
     let aus = '';
     for (const x of [k.stdout, k.stderr]) x.setEncoding('utf8').on('data', (d) => { aus += d; });
     k.on('exit', (code) => { console.log(`── Teil ${n}, ${(performance.now() / 1000).toFixed(0)} s\n${aus.trimEnd()}`); ende({ code, gut: aus.match(/^ok /gm)?.length ?? 0 }); });
   })));
   const kaputt = laeufe.filter((x) => x.code !== 0).length;
-  console.log(kaputt ? `\n${kaputt} von 3 Teilen gescheitert.` : `\nAlle ${laeufe.reduce((n, x) => n + x.gut, 0)} Prüfungen bestanden.`);
+  console.log(kaputt ? `\n${kaputt} von 5 Teilen gescheitert.` : `\nAlle ${laeufe.reduce((n, x) => n + x.gut, 0)} Prüfungen bestanden.`);
   process.exit(kaputt ? 1 : 0);
 }
 const PORT = (EICHEN ? 8845 : 8840) + TEIL;
@@ -44,12 +44,21 @@ const bis=async(f)=>{for(let i=0;i<240;i++){const x=f();if(x)return x;await new 
 const pause=()=>new Promise((r)=>setTimeout(r,250));
 const gerechnet=async()=>{await new Promise((r)=>setTimeout(r,700));await bis(()=>document.querySelector('.ausgaenge')&&!document.querySelector('progress'));await pause()};
 const quer=()=>document.documentElement.scrollWidth-innerWidth;
+const rein=async()=>{await bis(()=>document.querySelector('.karte')||knopf('Weitercraften'));if(!document.querySelector('.karte'))knopf('Weitercraften')?.click();await bis(()=>document.querySelector('.karte'))};
 `;
 const seite = (code) => js(`${HILFE}${code}`);
 const RUHE = "document.querySelector('.ausgaenge')&&!document.querySelector('progress')";
 const lange = (bedingung) => { for (let i = 0; i < 5; i++) if (seite(`return !!await bis(()=>${bedingung})`) === true) return true; return false; };
 const bild = (name) => { if (BILDER) ab('screenshot', join(BILDER, `${String(++nr).padStart(2, '0')}-${name}.png`)); };
 
+// Ein Charakter, wie ihn das Spiel liefert, ohne Bilder: Dann müssen die Namen in den Feldern stehen.
+const teil = (inventoryId, name, baseType, rarity, explicitMods, mehr = {}) => ({ inventoryId, name, typeLine: baseType, baseType, rarity, ilvl: 81, explicitMods, ...mehr });
+writeFileSync(join(LAUF, 'charaktere.json'), JSON.stringify([{ zeit: 1, spiel: { name: 'Probeheld', class: 'Ranger1', level: 80, league: 'Test', equipment: [
+  teil('Ring', 'Storm Loop', 'Gold Ring', 'Rare', ['+43% to [Resistances|Fire Resistance]'], { properties: [{ name: '[Quality]', values: [['+7%', 1]] }] }),
+  teil('Boots', 'Storm Pace', 'Bronze Greaves', 'Rare', ['30% increased Movement Speed', '+38% to [Resistances|Fire Resistance]']),
+  teil('Helm', 'Decree of Acuity', 'Ancient Visor', 'Unique', ['+20 to maximum Life']),
+  teil('Weapon2', 'Grim Apparatus', 'Clay Trap', 'Rare', []),
+] } }]));
 const server = spawn(process.execPath, [join(ORT, 'server.mjs')], { env: { ...process.env, PORT: String(PORT), LAUF_ORT: LAUF, OHNE_ABLAGE: '1', BROWSER_OEFFNEN: '', POB_ORT: LAUF }, stdio: 'ignore', windowsHide: true });
 const RING = 'Item Class: Rings\nRarity: Normal\nGold Ring\n--------\nItem Level: 82';
 try {
@@ -65,7 +74,7 @@ try {
       return 'ok'`);
     ab('reload');
     const e = seite(`
-      await bis(()=>knopf('Suffix dazu'));const aus={};
+      await rein();await bis(()=>knopf('Suffix dazu'));const aus={};
       ${EICHEN ? "document.head.insertAdjacentHTML('beforeend','<style>.auswahl{grid-template:none!important}</style>');" : ''}
       for(const s of ['Präfix','Suffix']){
         const k=knopf(s+' dazu');k.scrollIntoView({block:'center'});await pause();k.click();await bis(()=>document.querySelector('.blatt'));await pause();
@@ -82,12 +91,13 @@ try {
     pruefe(`Auswahl ganz im Bild bei ${b} mal ${h}`, r === 'ok' && !fehler && typeof e === 'object', fehler);
   }
 
-  if (TEIL === 1 && !EICHEN) for (const [b, h] of [[1366, 768], [390, 844]]) {
+  if (TEIL > 3) for (const [b, h] of TEIL === 4 ? [[1366, 768]] : [[390, 844]]) {
     const wo = `${b} breit`;
     ab('set', 'viewport', String(b), String(h));
     // Die Methodenliste kommt aus der Datenbank, jede Zeile mit Quelle, gerechnete mit Preis.
+    ab('open', `http://127.0.0.1:${PORT}/?methoden=${b}`);
     const liste = seite(`
-      const d=[...document.querySelectorAll('details')].find((x)=>x.textContent.includes('Welche Methoden'));d.querySelector('summary').click();await pause();
+      await bis(()=>document.querySelector('.start'));const d=[...document.querySelectorAll('details')].find((x)=>x.textContent.includes('Welche Methoden'));d.querySelector('summary').click();await pause();
       const ul=[...d.querySelectorAll('.methoden')];const zeilen=(u)=>[...u.querySelectorAll('li')];
       const link=d.querySelector('.methoden a');link.scrollIntoView({block:'center'});await pause();
       return {gerechnet:zeilen(ul[0]).length,offen:zeilen(ul[1]).length,ohnePreis:zeilen(ul[0]).filter((x)=>!/Exalted|Divine/.test(x.querySelector('em').textContent)).length,ohneQuelle:[...ul[0].children,...ul[1].children].filter((x)=>!x.querySelector('a[href^="https://"]')).length,sicht:da(link),hoch:link.getBoundingClientRect().height,quer:quer()}`);
@@ -95,7 +105,7 @@ try {
     pruefe(`Methodenliste mit Preis und Quelle (${wo})`, liste.gerechnet >= 14 && liste.offen >= 5 && liste.ohnePreis === 0 && liste.ohneQuelle === 0 && liste.sicht === '' && liste.hoch >= 40 && liste.quer <= 1, JSON.stringify(liste));
 
     // Flux: Angebot, hin und zurück, und die Preisliste nennt ihn.
-    const laden = (text, ziele) => { seite(`localStorage.clear();localStorage.setItem('poe2-crafting.v1',JSON.stringify({text:${JSON.stringify(text)},ziele:${JSON.stringify(ziele)},gewuenscht:true}));return 'ok'`); ab('reload'); };
+    const laden = (text, ziele) => { seite(`localStorage.clear();localStorage.setItem('poe2-crafting.v1',JSON.stringify({text:${JSON.stringify(text)},ziele:${JSON.stringify(ziele)},gewuenscht:true}));return 'ok'`); ab('reload'); seite("await rein();return 'ok'"); };
     const zielCold = [{ modId: 'Rings/ColdResistance', tier: 1 }];
     laden(RING, zielCold);
     lange("knopf('Diesen Weg nehmen')");
@@ -111,9 +121,35 @@ try {
     const nurNoch = seite("const x=await bis(()=>document.querySelector('.fluxwahl'));return x?.textContent??''");
     pruefe(`Falsche Resistenz schon drauf: nur noch der Flux (${wo})`, /Es fehlt nur noch Chilling Flux/.test(nurNoch), nurNoch);
     seite("localStorage.clear();return 'ok'");
+
+    // Startseite, Charakter wie im Spiel, ein Teil antippen, craften, und mit Zurück denselben Weg hinaus.
+    ab('open', `http://127.0.0.1:${PORT}/?held=${b}`);
+    const start = seite(`
+      await bis(()=>document.querySelector('.starthaupt')?.textContent.includes('Probeheld'));await pause();
+      return {knoepfe:document.querySelectorAll('.starthaupt,.startliste button').length,sicht:[...document.querySelectorAll('.starthaupt,.startliste button')].map(da).filter(Boolean),karte:!!document.querySelector('.karte'),quer:quer()}`);
+    bild(`start-${b}`);
+    pruefe(`Startseite: drei Wege, alle im Bild (${wo})`, start.knoepfe === 3 && start.sicht.length === 0 && !start.karte && start.quer <= 1, JSON.stringify(start));
+    const held = seite(`
+      document.querySelector('.starthaupt').click();await bis(()=>document.querySelector('.puppe'));await pause();
+      const f=(x)=>document.querySelector('.feld.'+x);const felder=['waffe','nebenhand','helm','brust','amulett','ring1','ring2','guertel','handschuhe','stiefel'];
+      const mitten=felder.map((x)=>{const r=f(x)?.getBoundingClientRect();return r?[r.left+r.width/2,r.top+r.height/2]:null});const [w,n,h,br]=mitten;
+      const r={felder:mitten.filter(Boolean).length,sicht:felder.map((x)=>da(f(x))).filter(Boolean),wieImSpiel:w[0]<h[0]&&h[0]<n[0]&&Math.abs(h[0]-br[0])<2&&h[1]<br[1],name:f('stiefel').innerText,klein:f('ring1').innerText,leer:f('waffe').tagName,quer:quer()};
+      document.querySelector('[aria-label="Waffenset 2"]').click();await pause();r.satz2=f('waffe').innerText;
+      return r`);
+    bild(`held-${b}`);
+    pruefe(`Charakter wie im Spiel angeordnet (${wo})`, held.felder === 10 && held.sicht.length === 0 && held.wieImSpiel && held.name === 'Storm Pace' && held.klein === 'Ring' && held.leer === 'DIV' && held.satz2 === 'Grim Apparatus' && held.quer <= 1, JSON.stringify(held));
+    const antippen = seite(`
+      document.querySelector('.feld.ring1').click();await pause();const i=document.querySelector('.spielitem');
+      const r={titel:i?.querySelector('h2').innerText,mods:i?.innerText.includes('+43% to Fire Resistance'),wert:i?.innerText.includes('Quality: +7%'),sicht:da(i?.querySelector('header')),puppe:da(document.querySelector('.puppe')),quer:quer()};
+      knopf('Mods selbst aussuchen').click();await bis(()=>document.querySelector('.karte'));r.craft=document.querySelector('.karte h2')?.innerText;
+      history.back();await bis(()=>document.querySelector('.spielitem'));r.zurueck1=document.querySelector('.spielitem h2')?.innerText;
+      history.back();await pause();await pause();r.zurueck2=!document.querySelector('.spielitem')&&!!document.querySelector('.puppe');
+      document.querySelector('.feld.helm').click();await pause();r.unique=/Unique/.test(document.querySelector('.teilrat').innerText)&&!knopf('Mods selbst aussuchen');history.back();await pause();
+      history.back();await pause();await pause();r.zurueck3=!!document.querySelector('.start');return r`);
+    pruefe(`Teil antippen, craften und mit Zurück denselben Weg (${wo})`, antippen.titel === 'Storm Loop' && antippen.mods && antippen.wert && antippen.sicht === '' && antippen.craft === 'Storm Loop' && antippen.zurueck1 === 'Storm Loop' && antippen.zurueck2 && antippen.unique && antippen.zurueck3 && antippen.quer <= 1 && (b < 860) === (antippen.puppe !== ''), JSON.stringify(antippen));
   }
 
-  if (TEIL > 1) for (const [b, h] of TEIL === 2 ? [[1366, 768]] : [[390, 844]]) {
+  if (TEIL === 2 || TEIL === 3) for (const [b, h] of TEIL === 2 ? [[1366, 768]] : [[390, 844]]) {
     const wo = `${b} breit`;
     ab('set', 'viewport', String(b), String(h));
     // Der übliche Weg: Fragebogen, zwei Mods schon drauf, zwei Wünsche, dann rechnen lassen.
@@ -202,7 +238,7 @@ try {
       const a=document.querySelector('.ausgaenge button');a.click();await pause();await pause();
       const vor=titel(),gemerkt=JSON.parse(localStorage.getItem('poe2-crafting.crafts'));
       knopf('Alles zurücksetzen').click();await pause();
-      const c=document.querySelector('.craft');c?.scrollIntoView({block:'center'});await pause();const sicht=da(c),zeile=c?.innerText;return {an,vor,ort:gemerkt[0].ort.length,schritte:gemerkt[0].ausgaben.length,sicht,zeile,quer:quer()}`);
+      document.querySelector('.crafts').closest('details').open=true;await pause();const c=document.querySelector('.craft');c?.scrollIntoView({block:'center'});await pause();const sicht=da(c),zeile=c?.innerText;return {an,vor,ort:gemerkt[0].ort.length,schritte:gemerkt[0].ausgaben.length,sicht,zeile,quer:quer()}`);
     bild(`gespeichert-${b}`);
     const weiter = seite(`
       document.querySelector('.craft').click();await pause();
@@ -210,9 +246,10 @@ try {
       return {titel:document.querySelector('.schritt h1')?.textContent,ort:JSON.parse(localStorage.getItem('poe2-crafting.crafts'))[0].ort.length,mods:document.querySelectorAll('.karte .mods li').length,anzahl:JSON.parse(localStorage.getItem('poe2-crafting.crafts')).length}`);
     pruefe(`Craft speichern, leeren, beim selben Schritt weitermachen (${wo})`, merken.an && merken.ort === 1 && merken.schritte === 1 && merken.sicht === '' && merken.quer <= 1 && weiter.titel === merken.vor && weiter.ort === 1 && weiter.mods === 4 && weiter.anzahl === 1, JSON.stringify({ merken, weiter }));
     const loeschen = seite(`
+      knopf('Startseite').click();await pause();
       const d=[...document.querySelectorAll('details.anderes')].find((x)=>x.textContent.includes('Gespeicherte Crafts'));d.open=true;await pause();
       const zahl=()=>JSON.parse(localStorage.getItem('poe2-crafting.crafts')).length;
-      d.querySelector('[aria-label$=löschen]').click();await pause();const nach=zahl();knopf('Rückgängig')?.click();await pause();const wieder=zahl();return {nach,wieder,karte:!!document.querySelector('.karte')}`);
+      d.querySelector('[aria-label$=löschen]').click();await pause();const nach=zahl();knopf('Rückgängig')?.click();await pause();const wieder=zahl();await rein();return {nach,wieder,karte:!!document.querySelector('.karte')}`);
     pruefe(`Gespeicherten Craft löschen, der offene bleibt stehen (${wo})`, loeschen.nach === 0 && loeschen.wieder === 1 && loeschen.karte, JSON.stringify(loeschen));
     seite("knopf('Alles zurücksetzen').click();localStorage.removeItem('poe2-crafting.crafts');await pause();return 'ok'");
     ab('reload');

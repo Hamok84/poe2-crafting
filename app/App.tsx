@@ -11,6 +11,7 @@ import { ausSpiel, type Charakter, type SpielCharakter } from './charakter.ts';
 import { Crafts, craftsAblegen, craftsLesen, einsortieren, type Craft } from './Crafts.tsx';
 import { Fragebogen, FRAGENSPEICHER, type Frage } from './Fragebogen.tsx';
 import { Basissuche, Einkaufsliste, Kopieren, Zwischenstand } from './Fuehrung.tsx';
+import { Startseite } from './Startseite.tsx';
 import { Startwahl, startName, type Preiseingabe } from './Startwahl.tsx';
 import { ARTEN, startLink, starts, wege, type Arten, type Start } from './start.ts';
 import { angleichen, eigenText, vonHand } from './eigen.ts';
@@ -56,7 +57,7 @@ const LEER: Kauf = { fuer: '', wert: '', einheit: 'divine' };
 const kaufFuer = (item: GelesenesItem, ziele: readonly Ziel[]): string => JSON.stringify([item.baseId, ziele]);
 interface Wunsch { von: string; text: string; ziele: Ziel[]; gewuenscht: boolean; genau?: Genau; kauf?: Kauf; zeit: number }
 /** Vom Server kommt ein Charakter so, wie das Spiel ihn nennt, oder schon zerlegt aus einem Code. */
-interface Ablage { zeit: number; spiel?: SpielCharakter; fertig?: Charakter }
+interface Ablage { zeit: number; spiel?: SpielCharakter; fertig?: Charakter; code?: string; klasse?: string; liest?: boolean }
 const CHARAKTERE = 'poe2-crafting.charaktere';
 const ansicht = (): string | undefined => (history.state as { auswahl?: string } | null)?.auswahl;
 const FRAGE = 'frage-';
@@ -122,12 +123,17 @@ export function App() {
   const [verbunden, setVerbunden] = useState<'an' | 'aus' | 'ohne-ablage'>('aus');
   /** Die Ausrüstung ist eine eigene Ansicht. Der Verlauf des Browsers merkt sich, woher man kam. */
   const [ausruestung, setAusruestung] = useState(ansicht() === 'charakter');
+  /** Ohne Eintrag im Verlauf steht die Startseite da. */
+  const [daheim, setDaheim] = useState(LEISTE === null && !ansicht());
+  const [hinein, setHinein] = useState(ansicht() === 'item');
   const [frage, setFrage] = useState<Frage | null>(LEISTE === null ? frageJetzt() : null);
   const [charaktere, setCharaktere] = useState<readonly Charakter[]>(() => {
     if (!OEFFENTLICH) return [];
     try { return JSON.parse(localStorage.getItem(CHARAKTERE) ?? '[]') as Charakter[]; } catch { return []; }
   });
   const [pob, setPob] = useState(false);
+  const [rechner, setRechner] = useState(false);
+  const [pobUpdate, setPobUpdate] = useState(false);
   const [von, setVon] = useState<string | null>(herkunft);
   const [vorher, setVorher] = useState<Vorher | null>(null);
   /** Zählt Änderungen am beschriebenen Item, die die Signatur nicht sieht. */
@@ -213,9 +219,11 @@ export function App() {
 
   // ── Charakter ──────────────────────────────────────────────────────────────
   const charaktereHolen = useCallback(async () => {
-    const d = await fetch('/charaktere').then((r) => r.json()) as { pob: boolean; liste: Ablage[] };
+    const d = await fetch('/charaktere').then((r) => r.json()) as { pob: boolean; rechner?: boolean; pobUpdate?: boolean; liste: Ablage[] };
     setPob(d.pob);
-    setCharaktere(d.liste.flatMap((a) => (a.fertig ? [a.fertig] : a.spiel ? [ausSpiel(a.spiel, a.zeit)] : [])));
+    setRechner(d.rechner === true);
+    setPobUpdate(d.pobUpdate === true);
+    setCharaktere(d.liste.flatMap((a) => (a.fertig ? [a.fertig] : a.spiel ? [ausSpiel(a.spiel, a.zeit, a)] : [])));
   }, []);
   const charakterSpeichern = (c: Charakter): void => {
     if (OEFFENTLICH) {
@@ -227,19 +235,28 @@ export function App() {
       fetch('/charakter', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(c) }).catch(() => undefined);
     }
   };
-  const zumTeil = (): void => { if (ansicht() === 'charakter' || frageJetzt()) { const w = ansicht()!; history.pushState({ auswahl: 'teil', von: w }, ''); setVon(w); } setAusruestung(false); setFrage(null); };
+  const zumTeil = (): void => {
+    const w = ansicht();
+    const von = w === 'charakter' || frageJetzt() ? w : undefined;
+    if (von || w === 'item' || (!w && LEISTE === null)) { history.pushState({ auswahl: 'teil', ...(von ? { von } : {}) }, ''); setVon(von ?? null); }
+    setAusruestung(false); setFrage(null); setHinein(false); setDaheim(false);
+  };
+  /** Von der Startseite aus: Das Item geht auf, sobald es lesbar ist. */
+  const hereinholen = (t: string): void => { annehmen(t); if (eng && liesItem(eng, t).ok) { zumTeil(); scrollTo(0, 0); } };
+  const heim = (): void => { history.pushState({}, ''); setDaheim(true); setMeldung(null); scrollTo(0, 0); };
   /** Ein Teil aus der Ausrüstung ist immer ein neuer Craft, auch wenn die Basis dieselbe ist wie eben. */
-  const teilOeffnen = (t: string): void => {
+  const teilOeffnen = (t: string, wuensche?: readonly Ziel[]): void => {
     const l = eng && liesItem(eng, t);
     if (!l || !l.ok) return;
     setAusgaben([]); setPlan(null); setOrt([]); setGewuenscht(false); setKauf(LEER);
-    annehmen(t, zieleAus(l.item));
+    annehmen(t, wuensche ?? zieleAus(l.item));
+    if (wuensche) setGewuenscht(true);
     setCraftId(null);
     zumTeil();
     scrollTo(0, 0);
   };
 
-  const fragen = (f: Frage): void => { history.pushState({ auswahl: FRAGE + f }, ''); setFrage(f); scrollTo(0, 0); };
+  const fragen = (f: Frage): void => { history.pushState({ auswahl: FRAGE + f }, ''); setFrage(f); setDaheim(false); scrollTo(0, 0); };
   /** Das Wunsch-Item aus dem Fragebogen: eine weiße Basis, auf der noch alles fehlt. */
   const wunschItem = (t: string, z: readonly Ziel[]): void => {
     if (!eng || !liesItem(eng, t).ok) return;
@@ -278,7 +295,7 @@ export function App() {
     setVorher({ text, ziele, gewuenscht, genau, craftId, kauf, ausgaben, basisPreis, fragen: fragenStand });
     leeren();
     history.replaceState(null, '');
-    setAusruestung(false); setFrage(null);
+    setAusruestung(false); setFrage(null); setHinein(false); setDaheim(LEISTE === null);
     if (!OEFFENTLICH) fetch('/wunsch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ von: ICH, text: '', ziele: [], gewuenscht: false }) }).catch(() => undefined);
     scrollTo(0, 0);
   };
@@ -288,6 +305,7 @@ export function App() {
     annehmen(vorher.text, vorher.ziele);
     setGewuenscht(vorher.gewuenscht); setGenau(vorher.genau); setCraftId(vorher.craftId); setKauf(vorher.kauf); setAusgaben(vorher.ausgaben); setBasisPreis(vorher.basisPreis);
     setVorher(null);
+    zumTeil();
   };
 
   // ── Dieselben Wünsche auf Handy, Browser und Leiste ─────────────────────────
@@ -336,7 +354,7 @@ export function App() {
       charaktereHolen().catch(() => undefined);
       const l = d.letztes;
       // Kurz warten, damit die Wünsche von eben schon gelten, wenn das Item im Plan gesucht wird.
-      if (l && l.zeit > (d.wunsch?.zeit ?? 0) && Date.now() - l.zeit < 120_000) setTimeout(() => annehmen(l.text), d.wunsch ? 60 : 0);
+      if (l && l.zeit > (d.wunsch?.zeit ?? 0) && Date.now() - l.zeit < 120_000) setTimeout(() => { zumTeil(); annehmen(l.text); }, d.wunsch ? 60 : 0);
     });
     q.addEventListener('charaktere', () => { charaktereHolen().catch(() => undefined); });
     q.addEventListener('item', (e) => { setVerbunden('an'); zumTeil(); annehmen((JSON.parse((e as MessageEvent<string>).data) as { text: string }).text); });
@@ -383,13 +401,14 @@ export function App() {
     setCraftId(id);
   };
   const craftOeffnen = (c: Craft): void => {
-    if (c.id === craftId && item) { scrollTo(0, 0); return; }
+    if (c.id === craftId && item) { zumTeil(); scrollTo(0, 0); return; }
     arbeiter.current?.terminate();
     wiederOrt.current = c.ort.length > 0 ? { signatur: c.signatur, ort: c.ort } : null;
     annehmen(c.text, c.ziele);
     setPlan(null); setZweit(null); setOrt([]); setStart(null); setVorher(null);
     setGewuenscht(c.gewuenscht); setGenau(c.genau); setKauf(c.kauf as Kauf); setAusgaben(c.ausgaben); setBasisPreis(c.basisPreis);
     setCraftId(c.id);
+    zumTeil();
     scrollTo(0, 0);
   };
   useEffect(() => {
@@ -539,7 +558,7 @@ export function App() {
     const zurueck = (): void => {
       if (jetzt.current.start && ansicht() !== 'start' && jetzt.current.ort.length <= 1) { setStart(null); setOrt([]); setAusgaben([]); }
       if (ansicht() === 'teil' || !ansicht()) setVon(herkunft());
-      setAuswahl(null); setAnhang(null); setAusruestung(ansicht() === 'charakter'); setFrage(LEISTE === null ? frageJetzt() : null); };
+      setAuswahl(null); setAnhang(null); setAusruestung(ansicht() === 'charakter'); setHinein(ansicht() === 'item'); setDaheim(LEISTE === null && !ansicht()); setFrage(LEISTE === null ? frageJetzt() : null); };
     addEventListener('popstate', zurueck);
     return () => removeEventListener('popstate', zurueck);
   }, []);
@@ -648,6 +667,7 @@ export function App() {
     <nav className="kopfzeile" aria-label="Zurück und Zurücksetzen">
       {start ? <button className="klein" onClick={() => history.back()}>Zurück zum Vergleich</button>
         : von && <button className="klein" onClick={() => history.back()}>{von === 'charakter' ? 'Zurück zur Ausrüstung' : 'Zurück zur Auswahl'}</button>}
+      {!start && !von && LEISTE === null && <button className="klein" onClick={heim}>Startseite</button>}
       <button className="klein" onClick={zuruecksetzen}>Alles zurücksetzen</button>
       {LEISTE === null && ziele.length > 0 && (craftId
         ? <span className="gesichert" role="status">Gespeichert, läuft mit</span>
@@ -677,8 +697,9 @@ export function App() {
       {charaktere[0] ? `Ausrüstung von ${charaktere[0].name}` : 'Charakter importieren'}
     </button>
   );
+  const quellen = <>Preise vom {basis.asOf ? new Date(basis.asOf).toLocaleDateString('de-DE') : 'unbekannten Tag'}, {basis.league ?? 'Liga unbekannt'}. Rechenkern: <a href="https://github.com/Dboire9/POE2_HTC" target="_blank" rel="noreferrer">POE2 HTC</a>, AGPL-3.0.{OEFFENTLICH && <> <a href={QUELLTEXT} target="_blank" rel="noreferrer">Quelltext dieser Seite</a>. Gehört nicht zu Grinding Gear Games.</>}</>;
   const gespeicherte = (crafts.length > 0 || geloescht) && <Crafts weg={geloescht} setWeg={setGeloescht} liste={crafts} offen={item ? craftId : null} kurse={kurse} oeffnen={craftOeffnen} setzen={craftsSetzen} />;
-  if (ausruestung) return <Ausruestung eng={eng} charaktere={charaktere} pob={pob} mitPc={!OEFFENTLICH} speichern={charakterSpeichern} waehlen={teilOeffnen} />;
+  if (ausruestung) return <Ausruestung eng={eng} charaktere={charaktere} pob={pob} pobUpdate={pobUpdate} rechner={rechner} kurse={kurse} mitPc={!OEFFENTLICH} speichern={charakterSpeichern} waehlen={teilOeffnen} />;
 
   if (frage) return <Fragebogen eng={eng} frage={frage} weiter={fragen} fertig={wunschItem} />;
 
@@ -706,26 +727,35 @@ export function App() {
     );
   }
 
-  if (!item) {
+  if (hinein) {
     return (
-      <main className="leer">
-        <h1>{OEFFENTLICH ? 'Finde den günstigsten Crafting-Weg für dein PoE-2-Item' : 'Kopier ein Item im Spiel'}</h1>
-        <p>Fahr in Path of Exile 2 mit der Maus über das Item und drück <kbd>Strg</kbd> <kbd>Alt</kbd> <kbd>C</kbd>. {verbunden === 'an' ? 'Es erscheint hier von selbst.' : 'Danach hier einfügen.'}</p>
-        {vorher && <button className="neben" onClick={wiederholen}>Zurücksetzen rückgängig machen</button>}
+      <main id="hinein" className="leer">
+        <h1>Kopier ein Item im Spiel</h1>
+        <p>Fahr mit der Maus über das Item und drück <kbd>Strg</kbd> <kbd>Alt</kbd> <kbd>C</kbd>. {verbunden === 'an' ? 'Es geht hier von selbst auf.' : 'Danach hier einfügen.'}</p>
         {meldung && <p className="warnung" role="alert">{meldung}</p>}
-        <Einfuegen wert={entwurf} setzen={setEntwurf} annehmen={annehmen} />
-        {gespeicherte && <><h2>Mach einen gespeicherten Craft weiter</h2>{gespeicherte}</>}
-        <h2>Noch kein Item? Stell dir eins zusammen</h2>
-        <button className="haupt" onClick={() => fragen('art')}>Wunsch-Item zusammenstellen</button>
-        <h2>Oder verbessere, was du trägst</h2>
-        {zurAusruestung}
-        <h2>Oder such eine Basis beim Namen</h2>
-        <Basissuche eng={eng} waehlen={annehmen} />
-        <Methoden eng={eng} kurse={kurse} />
-        {OEFFENTLICH && <Anleitung beispiel={() => annehmen(BEISPIEL)} />}
-        <button className="klein anmerkknopf" onClick={anmerken}>Fehler oder Wunsch anmerken</button>
-        {anmerkblatt}
+        <Einfuegen wert={entwurf} setzen={setEntwurf} annehmen={hereinholen} />
+        <h2>Oder such eine weiße Basis</h2>
+        <Basissuche eng={eng} waehlen={hereinholen} />
+        {OEFFENTLICH && <Anleitung beispiel={() => hereinholen(BEISPIEL)} />}
       </main>
+    );
+  }
+
+  if (daheim || !item) {
+    const zu = (auswahl: string): void => { history.pushState({ auswahl }, ''); setDaheim(false); setMeldung(null); scrollTo(0, 0); };
+    return (
+      <>
+        <Startseite charakter={charaktere[0]} zumCharakter={() => { zu('charakter'); setAusruestung(true); }} zumItem={() => { zu('item'); setHinein(true); }} zumWunsch={() => fragen('art')}
+          craft={item && { name: item.name, stand: ziele.length === 0 ? 'Noch nichts gewünscht' : offen.length === 0 ? 'Alle Wünsche sind drauf' : `${ziele.length - offen.length} von ${ziele.length} Mods drauf`, oeffnen: () => { zumTeil(); scrollTo(0, 0); } }}
+          meldung={meldung} zurueckholen={vorher && wiederholen}
+          unten={<>
+            {gespeicherte && <details className="anderes" open={!!geloescht || undefined}><summary>Gespeicherte Crafts ({crafts.length})</summary>{gespeicherte}</details>}
+            <Methoden eng={eng} kurse={kurse} />
+            <button className="textknopf anmerkknopf" onClick={anmerken}>Fehler oder Wunsch anmerken</button>
+            <p className="fuss">{quellen}</p>
+          </>} />
+        {anmerkblatt}
+      </>
     );
   }
 
@@ -739,12 +769,9 @@ export function App() {
           {wegwahl}
           {fluxwahl}
           {ergebnis}
-          {startwahl}
-          {liste}
-          {kaufen}
+          {(startwahl || liste || kaufen) && <details className="anderes preise"><summary>Einkaufsliste, Anfang vergleichen, fertig kaufen</summary>{startwahl}{liste}{kaufen}</details>}
         </section>
         <section className="item">
-          <button className="neben" onClick={() => fragen('art')}>Neues Wunsch-Item zusammenstellen</button>
           <ItemKarte eng={eng} item={item} ziele={ziele} setZiele={setZiele} draufSetzen={draufSetzen} oeffnen={oeffnen} />
           {item.seltenheit === 'normal' && (
             <div className="wege">
@@ -757,18 +784,10 @@ export function App() {
               <span><input inputMode="decimal" value={basisPreis} onChange={(e) => setBasisPreis(e.target.value)} /> Exalted</span>
             </label>
           )}
-          {zurAusruestung}
-          <Methoden eng={eng} kurse={kurse} />
-          {gespeicherte && <details className="anderes"><summary>Gespeicherte Crafts ({crafts.length})</summary>{gespeicherte}</details>}
-          <details className="anderes">
-            <summary>Anderes Item einfügen oder Basis suchen</summary>
-            <Einfuegen wert={entwurf} setzen={setEntwurf} annehmen={annehmen} />
-            <Basissuche eng={eng} waehlen={annehmen} />
-          </details>
           <button className="klein anmerkknopf" onClick={anmerken}>Fehler oder Wunsch anmerken</button>
           <p className="fuss">
             {OEFFENTLICH ? 'Alles wird in deinem Browser gerechnet, dein Item wird nirgendwohin geschickt.' : verbunden === 'an' ? 'Verbunden: Kopierte Items erscheinen von selbst.' : verbunden === 'ohne-ablage' ? 'Der PC liest gerade keine kopierten Items mit.' : 'Keine Verbindung zum PC. Einfügen geht trotzdem.'}
-            {' '}Preise vom {basis.asOf ? new Date(basis.asOf).toLocaleDateString('de-DE') : 'unbekannten Tag'}, {basis.league ?? 'Liga unbekannt'}. Rechenkern: <a href="https://github.com/Dboire9/POE2_HTC" target="_blank" rel="noreferrer">POE2 HTC</a>, AGPL-3.0.{OEFFENTLICH && <> <a href={QUELLTEXT} target="_blank" rel="noreferrer">Quelltext dieser Seite</a>. Gehört nicht zu Grinding Gear Games.</>}
+            {' '}{quellen}
           </p>
         </section>
       </main>

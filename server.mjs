@@ -7,13 +7,13 @@ import { createReadStream } from 'node:fs';
 import { dirname, extname, join, normalize, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { ergaenzt, zusatzHolen } from './werkzeug/zusatzpreise.mjs';
+import { codeAusSpiel, codeVonLink, codeZuXml, rechnerDa, schaden } from './werkzeug/schaden.mjs';
 
 const ORT = import.meta.dirname;
-const DIST = join(ORT, 'dist');
+const DIST = process.env.DIST_ORT ?? join(ORT, 'dist');
 const LAUF = process.env.LAUF_ORT ?? join(ORT, 'lauf');
 const PORT = Number(process.env.PORT ?? 8830);
 const QUELLE = 'https://raw.githubusercontent.com/Dboire9/POE2_HTC/HEAD/data/patches/1.0.0/prices.json';
-const STUNDE = 3_600_000;
 const ZUSATZ = join(LAUF, 'zusatzpreise.json');
 
 const ARTEN = {
@@ -67,9 +67,19 @@ async function zusatzAuffrischen() {
     console.error(`Zusatzpreise nicht erneuert, es gelten die vom ${zusatz.geholt ?? 'letzten Mal'}: ${zusatzFehler}`);
   }
 }
-const auffrischen = async () => { await preiseHolen(); await zusatzAuffrischen(); };
-void auffrischen();
-setInterval(auffrischen, STUNDE).unref();
+/** Geholt wird nur, wenn jemand die Seite öffnet, nie nach der Uhr. Mehrere Fenster binnen einer Minute teilen sich einen Abruf. */
+let abruf = Promise.resolve();
+let abrufSeit = 0;
+function auffrischen() {
+  if (Date.now() - abrufSeit < 60_000) return;
+  abrufSeit = Date.now();
+  abruf = preiseHolen().then(zusatzAuffrischen);
+}
+/** Die Seite wartet auf die neuen Preise, bei lahmem Netz aber höchstens acht Sekunden. Dann gelten die alten. */
+function abrufAbwarten() {
+  let uhr;
+  return Promise.race([abruf, new Promise((r) => { uhr = setTimeout(r, 8_000); })]).finally(() => clearTimeout(uhr));
+}
 
 // ── Kopierte Items ───────────────────────────────────────────────────────────
 
@@ -81,11 +91,11 @@ let empfangen = 0;
 let wunsch = null;
 
 /** Nur eigene Seiten dürfen etwas schicken: JSON erzwingt bei fremden Seiten eine Vorabfrage, die hier niemand beantwortet. */
-async function eigeneNachricht(req) {
+async function eigeneNachricht(req, hoechstens = 50_000) {
   const herkunft = req.headers.origin;
   if (!/^application\/json/.test(req.headers['content-type'] ?? '') || !herkunft || new URL(herkunft).host !== req.headers.host) return null;
   let roh = '';
-  for await (const s of req) { roh += s; if (roh.length > 50_000) return null; }
+  for await (const s of req) { roh += s; if (roh.length > hoechstens) return null; }
   try { return JSON.parse(roh); } catch { return null; }
 }
 const NACH_AUSSEN = ['https://www.pathofexile.com/trade2/', 'https://github.com/Dboire9/POE2_HTC', 'https://github.com/Hamok84/poe2-crafting', 'https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/'];
@@ -108,10 +118,30 @@ const POB_ANTWORT = join(POB, 'poe_api_response.json');
 const CHARAKTERE = join(LAUF, 'charaktere.json');
 let charaktere = await readFile(CHARAKTERE, 'utf8').then(JSON.parse).catch(() => []);
 let pobStand = 0;
+let schadenVorher = Promise.resolve();
 
 async function charakterAblegen(name, eintrag) {
   charaktere = [eintrag, ...charaktere.filter((c) => (c.spiel ?? c.fertig).name !== name)].slice(0, 20);
   await writeFile(CHARAKTERE, JSON.stringify(charaktere));
+  for (const h of hoerer) h.write('event: charaktere\ndata: {}\n\n');
+}
+
+/** Diese Charaktere liest Path of Building gerade ganz ein, mit Skills, Baum und Juwelen. */
+const liest = new Set();
+async function buildNachreichen(c, zeit) {
+  liest.add(c.name);
+  const lauf = schadenVorher.then(() => codeAusSpiel(POB, c));
+  schadenVorher = lauf.catch(() => undefined);
+  const code = await lauf.catch(() => null);
+  liest.delete(c.name);
+  const da = charaktere.find((x) => x.spiel?.name === c.name && x.zeit === zeit);
+  if (da && code) {
+    da.code = code;
+    const kopf = /<Build\b[^>]*>/.exec(codeZuXml(code))?.[0] ?? '';
+    const klasse = /\sascendClassName="([^"]*)"/.exec(kopf)?.[1];
+    if (klasse && klasse !== 'None') da.klasse = klasse;
+    await writeFile(CHARAKTERE, JSON.stringify(charaktere));
+  }
   for (const h of hoerer) h.write('event: charaktere\ndata: {}\n\n');
 }
 
@@ -122,8 +152,9 @@ async function pobNachsehen() {
   try { c = JSON.parse(await readFile(POB_ANTWORT, 'utf8')).character; } catch { return; } // halb geschrieben: beim nächsten Mal
   pobStand = info.mtimeMs;
   const da = charaktere.find((x) => x.spiel?.name === c?.name);
-  if (!c?.name || !Array.isArray(c.equipment) || (da && da.zeit >= info.mtimeMs)) return;
-  await charakterAblegen(c.name, { zeit: info.mtimeMs, spiel: { name: c.name, class: c.class, level: c.level, league: c.league, equipment: c.equipment } });
+  if (!c?.name || !Array.isArray(c.equipment) || (da && (da.zeit > info.mtimeMs || (da.zeit === info.mtimeMs && da.code)))) return;
+  if (c.passives && Array.isArray(c.skills) && await rechnerDa(POB)) void buildNachreichen(c, info.mtimeMs);
+  if (da?.zeit !== info.mtimeMs) await charakterAblegen(c.name, { zeit: info.mtimeMs, spiel: { name: c.name, class: c.class, level: c.level, league: c.league, equipment: c.equipment } });
 }
 await pobNachsehen();
 setInterval(() => { pobNachsehen().catch(() => undefined); }, 2_000).unref();
@@ -177,8 +208,10 @@ async function datei(res, pfad) {
 
 createServer(async (req, res) => {
   const pfad = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-  if (req.method === 'POST' && ['/wunsch', '/oeffnen', '/charakter', '/pob'].includes(pfad)) {
-    const d = await eigeneNachricht(req).catch(() => null);
+  if (req.method === 'POST' && ['/wunsch', '/oeffnen', '/charakter', '/pob', '/schaden', '/pobcode'].includes(pfad)) {
+    // Ein ganzer Build und die Liste aller Versuche sind größer als ein Item.
+    const d = await eigeneNachricht(req, ['/charakter', '/schaden'].includes(pfad) ? 3_000_000 : 50_000).catch(() => null);
+    const antworten = (code, x) => res.writeHead(code, { 'content-type': ARTEN['.json'], 'cache-control': 'no-store' }).end(JSON.stringify(x));
     if (pfad === '/wunsch' && typeof d?.text === 'string' && Array.isArray(d.ziele)) {
       wunsch = { von: String(d.von), text: d.text, ziele: d.ziele, gewuenscht: d.gewuenscht === true, genau: [true, 'prefix', 'suffix'].includes(d.genau) ? d.genau : false, kauf: d.kauf, zeit: Date.now() };
       for (const h of hoerer) h.write(`event: wunsch\ndata: ${JSON.stringify(wunsch)}\n\n`);
@@ -186,6 +219,16 @@ createServer(async (req, res) => {
     } else if (pfad === '/charakter' && typeof d?.name === 'string' && Array.isArray(d.teile) && d.teile.every((t) => typeof t?.text === 'string')) {
       await charakterAblegen(d.name, { zeit: Date.now(), fertig: d });
       res.writeHead(204).end();
+    } else if (pfad === '/pobcode' && typeof d?.link === 'string') {
+      await codeVonLink(d.link).then((code) => antworten(200, { code }), (e) => antworten(422, { fehler: e.message }));
+    } else if (pfad === '/schaden' && typeof d?.name === 'string' && Array.isArray(d.versuche) && d.versuche.length <= 5000) {
+      const wer = charaktere.find((c) => (c.spiel ?? c.fertig).name === d.name);
+      const code = wer?.code ?? wer?.fertig?.code;
+      if (!code) { antworten(422, { fehler: 'Von diesem Charakter fehlt der ganze Build. Füg ihn als Code oder Link neu ein.' }); return; }
+      // Immer nur ein Path of Building zugleich, sonst bremsen sich die Läufe gegenseitig aus.
+      const lauf = schadenVorher.then(() => schaden(POB, code, { skill: typeof d.skill === 'string' ? d.skill : undefined, versuche: d.versuche }));
+      schadenVorher = lauf.catch(() => undefined);
+      await lauf.then((x) => antworten(200, x), (e) => antworten(422, { fehler: e.message }));
     } else if (pfad === '/pob' && d && process.platform === 'win32' && await stat(POB_EXE).catch(() => null)) {
       pobOeffnen();
       res.writeHead(204).end();
@@ -197,7 +240,9 @@ createServer(async (req, res) => {
     return;
   }
   if (req.method !== 'GET') { res.writeHead(405).end(); return; }
+  if (pfad === '/' || pfad === '/index.html') auffrischen();
   if (pfad === '/preise.json') {
+    await abrufAbwarten();
     res.writeHead(200, { 'content-type': ARTEN['.json'], 'cache-control': 'no-cache', 'content-encoding': 'gzip' }).end(gzipSync(preisliste()));
     return;
   }
@@ -208,7 +253,7 @@ createServer(async (req, res) => {
   }
   if (pfad === '/charaktere') {
     const da = process.platform === 'win32' && !!(await stat(POB_EXE).catch(() => null));
-    res.writeHead(200, { 'content-type': ARTEN['.json'], 'cache-control': 'no-store', 'content-encoding': 'gzip' }).end(gzipSync(JSON.stringify({ pob: da, liste: charaktere })));
+    res.writeHead(200, { 'content-type': ARTEN['.json'], 'cache-control': 'no-store', 'content-encoding': 'gzip' }).end(gzipSync(JSON.stringify({ pob: da, rechner: da && await rechnerDa(POB), pobUpdate: da && !!(await stat(join(POB, 'Update', 'opFile.txt')).catch(() => null)), liste: charaktere.map((c) => (liest.has(c.spiel?.name) ? { ...c, liest: true } : c)) })));
     return;
   }
   if (pfad === '/ereignisse') {

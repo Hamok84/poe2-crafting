@@ -9,7 +9,7 @@ const QUELLE = 'https://raw.githubusercontent.com/Dboire9/POE2_HTC/HEAD/data/pat
 
 /**
  * Der Kern lädt seine Preise über eine Bau-Adresse. Am eigenen PC zeigt sie auf
- * den Server, der die Liste stündlich auffrischt. Öffentlich kommt die Liste
+ * den Server, der die Liste beim Öffnen der Seite auffrischt. Öffentlich kommt die Liste
  * direkt von POE2 HTC, und fällt die aus, gilt der Stand vom Bau.
  */
 function preise(oeffentlich: boolean): Plugin {

@@ -217,6 +217,12 @@ button.neben:disabled { opacity: .55; }
 .teile span { font-size: .94rem; color: var(--leise); }
 .teile .lohnt { color: var(--gold); }
 .importweg { display: grid; gap: 12px; margin-top: 14px; }
+.schaden { display: grid; gap: 12px; margin-bottom: 28px; }
+.schaden > button { justify-self: start; }
+.teile .erster { border-color: var(--gold); padding: 14px; }
+.teile .erster b { font-size: 1.25rem; color: var(--gold); }
+.teile .erster small { font-weight: 600; }
+.teile .verlust { color: var(--schlecht); }
 .leiste .ausruestung { padding: 12px 14px 16px; }
 
 .leiste { font-size: 15px; }
@@ -256,3 +262,93 @@ button.neben:disabled { opacity: .55; }
 .methoden a { display: inline-block; padding: 12px 14px 12px 0; }
 .fluxwahl { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid #6b7683; border-radius: 10px; background: var(--flaeche); }
 .fluxwahl p { margin: 0; max-width: 62ch; }
+
+/* ── Startseite: ein Hauptweg, darunter der Rest als schlichte Zeilen ── */
+.start { max-width: 38rem; margin: 0 auto; padding: 9vh 20px 40px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; overflow-wrap: anywhere; hyphens: auto; }
+.start h1 { font-size: 2rem; }
+.starthaupt { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 20px; text-align: left; background: #17130d; border: 1px solid #8a6d3b; border-radius: 14px; }
+.starthaupt:hover { background: #1f190f; border-color: var(--gold); }
+.starthaupt b { font-size: 1.4rem; line-height: 1.25; font-weight: 600; color: var(--gold); }
+.starthaupt > span { color: #cfc3ad; }
+.startbilder { display: flex; align-items: center; gap: 6px; height: 56px; margin-top: 12px; overflow: hidden; }
+.startbilder img { height: 100%; min-width: 0; flex: 0 1 auto; max-width: 48px; object-fit: contain; }
+.startliste { display: grid; grid-template-columns: minmax(0, 1fr); }
+.startliste button { display: grid; gap: 1px; min-height: 64px; padding: 12px 6px; text-align: left; background: none; border: 0; border-top: 1px solid var(--linie); }
+.startliste button:last-child { border-bottom: 1px solid var(--linie); }
+.startliste button:hover { background: var(--flaeche); }
+.startliste b { font-size: 1.1rem; font-weight: 600; }
+.startliste span { color: var(--leise); }
+.startfuss { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin-top: 12px; }
+.startfuss summary, .startfuss .textknopf { color: var(--leise); }
+.startfuss summary:hover, .startfuss .textknopf:hover { color: var(--gold); }
+.startfuss .textknopf { justify-self: start; padding: 0; }
+.startfuss .fuss { margin-top: 8px; }
+
+/* ── Charakter: Farben und Anordnung aus dem Inventar des Spiels ── */
+.held { --f: min(54px, calc((100vw - 64px) / 8)); max-width: 1180px; margin: 0 auto; padding: 28px 24px 56px; display: grid; gap: 24px; }
+.heldkopf { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 12px 24px; }
+.heldkopf h1 { font-size: 1.8rem; overflow-wrap: anywhere; }
+.heldflaeche { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 36px; align-items: start; }
+.heldseite { display: grid; gap: 18px; min-width: 0; }
+.puppe { background: #14100b; border: 1px solid #5c4828; border-radius: 12px; padding: 15px; display: grid; gap: 12px; justify-items: center; }
+.satz { display: flex; gap: 6px; justify-self: start; }
+.satz button { min-width: 44px; min-height: 44px; background: #0b0907; border: 1px solid #4a3b24; border-radius: 8px; color: #b9a98a; font-weight: 600; }
+.satz [aria-pressed=true] { border-color: var(--gold); color: var(--gold); }
+.raster { display: grid; grid-template-columns: repeat(8, var(--f)); grid-template-rows: repeat(6, var(--f)); }
+.feld { margin: 2px; min-width: 0; min-height: 0; padding: 3px; position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; background: #090706; border: 1px solid #40331f; border-radius: 4px; overflow: hidden; }
+.feld img { width: 100%; height: 100%; object-fit: contain; }
+.feld span { font-size: .8rem; line-height: 1.15; text-align: center; overflow-wrap: anywhere; overflow: hidden; max-height: 100%; }
+.feld.magic { background: #0b0d1c; } .feld.rare { background: #191607; } .feld.unique { background: #1d0f06; }
+.feld.magic span { color: #a3a3ff; } .feld.rare span { color: #ffff77; } .feld.unique span { color: #e08a48; }
+button.feld:hover { border-color: #a98a52; }
+.feld[aria-pressed=true] { border-color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold); }
+.feld.frei { color: #857760; border-style: dashed; }
+.waffe { grid-area: 1 / 1 / 5 / 3; } .nebenhand { grid-area: 1 / 7 / 5 / 9; }
+.helm { grid-area: 1 / 4 / 3 / 6; } .brust { grid-area: 3 / 4 / 6 / 6; } .guertel { grid-area: 6 / 4 / 7 / 6; }
+.amulett { grid-area: 2 / 6 / 3 / 7; } .ring1 { grid-area: 4 / 3 / 5 / 4; } .ring2 { grid-area: 4 / 6 / 5 / 7; } .ring3 { grid-area: 3 / 3 / 4 / 4; }
+.handschuhe { grid-area: 5 / 2 / 7 / 4; } .stiefel { grid-area: 5 / 6 / 7 / 8; }
+.beiwerk { display: flex; align-items: end; justify-content: center; gap: 4px; }
+.beiwerk li { width: calc(var(--f) - 4px); background: #090706; border: 1px solid #40331f; border-radius: 4px; padding: 3px; }
+.beiwerk img { display: block; width: 100%; height: 100%; object-fit: contain; }
+
+.teilansicht { display: grid; grid-template-columns: minmax(0, 21rem) minmax(0, 1fr); gap: 28px; align-items: start; }
+.teilrat { display: grid; gap: 16px; min-width: 0; }
+.teilrat .lohnt { color: var(--gold); }
+.teilrat .neben { justify-self: start; }
+.spielitem { background: #0a0807; border: 1px solid #40331f; border-radius: 4px; overflow: hidden; text-align: center; line-height: 1.4; padding-bottom: 12px; }
+.spielitem header { padding: 8px 12px; background: #2a2a2a; color: #d6d6d6; }
+.spielitem header h2 { font-size: 1.15rem; }
+.spielitem.magic header { background: #1b1c45; color: #a3a3ff; }
+.spielitem.rare header { background: #3b3410; color: #ffff77; }
+.spielitem.unique header { background: #45220c; color: #f0a064; }
+.spielitem.rare { border-color: #6b5d1e; } .spielitem.magic { border-color: #3a3c80; } .spielitem.unique { border-color: #7a3d17; }
+.spielbild { height: 120px; padding: 10px; }
+.spielbild img { height: 100%; max-width: 100%; object-fit: contain; }
+.spielitem ul { margin: 0 14px; padding: 8px 0; color: #a3a3ff; overflow-wrap: anywhere; }
+.spielitem ul + ul { border-top: 1px solid #40331f; }
+.spielitem .werte { color: #a39885; } .spielitem .werte b { color: #fff; font-weight: 600; }
+.spielitem .runen { color: #9fc4d8; }
+.spielitem .fractured { color: #d3b877; } .spielitem .desecrated { color: #8fcf8a; } .spielitem .crafted { color: #c9c9ff; }
+.spielitem .marken { color: #ff6a5c; }
+
+.umschalter { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.umschalter button { min-height: 48px; border: 1px solid #6b7683; border-radius: 10px; background: var(--flaeche); }
+.umschalter button:hover { background: var(--hoch); }
+.umschalter [aria-pressed=true] { border-color: var(--gold); color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold); }
+.heldseite .schaden { margin-bottom: 0; }
+.schaden select { max-width: 100%; }
+.heldliste { display: grid; gap: 12px; }
+.heldliste .teile { grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); }
+.heldliste .teile button { height: 100%; align-content: start; }
+.teile [aria-current] { border-color: var(--gold); }
+.preise > summary { min-height: 48px; border-top: 1px solid var(--linie); }
+
+@media (max-width: 1100px) { .teilansicht { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 860px) {
+  .start { padding: 24px 16px 32px; min-height: 100dvh; align-content: end; }
+  .held { padding: 16px 16px 40px; gap: 18px; }
+  .heldflaeche { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .puppe { padding: 12px 8px; justify-self: center; }
+  /* Am Handy ist das gewählte Teil eine eigene Seite. Die Zurück-Taste bringt die Ausrüstung wieder. */
+  .mit-teil .heldkopf, .mit-teil .puppe, .mit-teil .heldliste { display: none; }
+}

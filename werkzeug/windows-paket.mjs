@@ -13,7 +13,7 @@ const ZIP = join(AUS, 'PoE2-Crafting-Windows.zip');
 
 execFileSync(process.execPath, [join(ORT, 'node_modules/vite/bin/vite.js'), 'build', '--logLevel', 'warn'], { cwd: ORT, stdio: 'inherit' });
 mkdirSync(INHALT, { recursive: true });
-for (const d of ['server.mjs', 'zwischenablage.ps1', 'LICENSE', 'dist', 'kern/data/patches/1.0.0/prices.json', 'daten/zusatzpreise.json', 'werkzeug/zusatzpreise.mjs']) {
+for (const d of ['server.mjs', 'zwischenablage.ps1', 'LICENSE', 'dist', 'kern/data/patches/1.0.0/prices.json', 'daten/zusatzpreise.json', 'werkzeug/zusatzpreise.mjs', 'werkzeug/schaden.mjs', 'werkzeug/schaden.lua', 'werkzeug/charakter.lua']) {
   mkdirSync(dirname(join(INHALT, d)), { recursive: true });
   cpSync(join(ORT, d), join(INHALT, d), { recursive: true });
 }
@@ -38,13 +38,14 @@ writeFileSync(join(INHALT, 'LIESMICH.txt'), `\ufeff${[
   '4. Antippen, was noch drauf soll, und dem angezeigten Schritt folgen. Danach das Item wieder kopieren.', '',
   'Noch kein Item? "Wunsch-Item zusammenstellen" fragt Item, Basis und Mods ab und zeigt den Weg.',
   '"Anfänge vergleichen" zeigt, wann sich eine gekaufte Basis mit fertigen Mods lohnt.',
-  '"Charakter importieren" zeigt, welche Teile deiner Ausrüstung sich verbessern lassen.', '',
+  '"Charakter importieren" zeigt deine Ausrüstung wie im Spiel und welche Teile sich verbessern lassen.', '',
   'Beenden: das schwarze Fenster schließen. Löschen: den Ordner löschen, sonst bleibt nur der',
   'gespeicherte Stand der Seite im Browser.', '',
   'Das Programm liest die Zwischenablage nur, solange Path of Exile 2 im Vordergrund ist, und schickt',
   'nichts ans Spiel. Ist Path of Building für PoE 2 installiert, liest es den dort zuletzt importierten',
   'Charakter mit, nie die Anmeldung. Er bleibt auf diesem PC im Ordner "lauf".',
-  'Ins Internet geht es nur, um stündlich Preise von GitHub und poe.ninja zu holen.',
+  'Ins Internet geht es nur für die Preise von GitHub und poe.ninja beim Öffnen der Seite, für die Bilder',
+  'deiner Items vom Server des Spiels und für Builds, deren Link du selbst einfügst.',
   'Kein Werkzeug von Dritten kann versprechen, dass Grinding Gear Games es duldet.', '',
   'Rechenkern: POE2 HTC, https://github.com/Dboire9/POE2_HTC',
   'Quelltext: https://github.com/Hamok84/poe2-crafting',

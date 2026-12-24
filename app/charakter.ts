@@ -3,8 +3,11 @@
 import type { Engine } from '../kern/src/lib/engine.ts';
 import { liesItem, modVon, schwach } from './logik.ts';
 
-export interface Teil { readonly platz: string; readonly name: string; readonly basis: string; readonly text: string }
-export interface Charakter { readonly name: string; readonly klasse: string; readonly level: number; readonly liga: string; readonly zeit: number; readonly teile: readonly Teil[] }
+export interface Teil { readonly platz: string; readonly name: string; readonly basis: string; readonly text: string; readonly seltenheit: string; /** Name des Platzes in Path of Building. */ readonly slot?: string;
+  /** Nur aus dem Spiel: das Bild, die Grundwerte und was die Runen geben. */ readonly bild?: string; readonly werte?: readonly (readonly [string, string])[]; readonly runen?: readonly string[] }
+/** Flasks und Charms: zu sehen, aber nicht zu verbessern. */
+export interface Beiwerk { readonly name: string; readonly bild: string; readonly b: number; readonly h: number }
+export interface Charakter { readonly name: string; readonly klasse: string; readonly level: number; readonly liga: string; readonly zeit: number; readonly teile: readonly Teil[]; readonly beiwerk?: readonly Beiwerk[]; /** Der ganze Build, für die Schadensrechnung. */ readonly code?: string; /** Der Server macht den Build gerade fertig. */ readonly liest?: boolean }
 
 /** Reihenfolge und Namen der Plätze. Flasks, Charms und Juwelen fehlen, die kennt der Rechenkern nicht. */
 const PLAETZE: readonly (readonly [spiel: string, pob: string, name: string])[] = [
@@ -25,7 +28,8 @@ const itemText = (seltenheit: string, namen: readonly string[], level: number, e
 type SpielMod = string | { readonly description: string; readonly flags?: Readonly<Record<string, boolean>> };
 interface SpielItem {
   readonly inventoryId?: string; readonly name?: string; readonly typeLine: string; readonly baseType: string; readonly ilvl?: number;
-  readonly rarity?: string; readonly frameType?: number; readonly identified?: boolean;
+  readonly rarity?: string; readonly frameType?: number; readonly icon?: string; readonly x?: number; readonly w?: number; readonly h?: number;
+  readonly properties?: readonly { readonly name: string; readonly values?: readonly (readonly [string, number])[] }[]; readonly runeMods?: readonly SpielMod[]; readonly identified?: boolean;
   readonly corrupted?: boolean; readonly sanctified?: boolean; readonly duplicated?: boolean; readonly mirrored?: boolean; readonly unmodifiable?: boolean;
   readonly implicitMods?: readonly SpielMod[]; readonly explicitMods?: readonly SpielMod[];
 }
@@ -39,16 +43,26 @@ const spielZeilen = (mods: readonly SpielMod[] | undefined, art?: string): strin
   return ohneMarken(typeof m === 'string' ? m : m.description).split('\n').filter((z) => z.trim()).map((z) => z.trim() + marke);
 });
 
-export function ausSpiel(c: SpielCharakter, zeit: number): Charakter {
-  const teile = PLAETZE.flatMap(([id, , platz]) => (c.equipment ?? []).filter((e) => e.inventoryId === id).map((e): Teil => {
+/** „Recovers {0} Life over {1} Seconds“ nennt seine Werte im Satz, „Evasion Rating“ dahinter. Der Kopf („Boots“) hat keinen. */
+const grundwerte = (e: SpielItem): (readonly [string, string])[] => (e.properties ?? []).flatMap((p) => (p.values?.length ? [[ohneMarken(p.name), p.values.map((v) => v[0]).join(', ')] as const] : []));
+const bildVon = (e: SpielItem): string | undefined => (e.icon?.startsWith('https://web.poecdn.com/') ? e.icon : undefined);
+
+/** `dazu` kommt vom Server: der ganze Build als Code und die Ascendancy, sobald Path of Building sie gelesen hat. */
+export function ausSpiel(c: SpielCharakter, zeit: number, dazu: { readonly code?: string | undefined; readonly klasse?: string | undefined; readonly liest?: boolean | undefined } = {}): Charakter {
+  const teile = PLAETZE.flatMap(([id, slot, platz]) => (c.equipment ?? []).filter((e) => e.inventoryId === id).map((e): Teil => {
     const name = ohneMarken(e.name ?? '');
     const basis = ohneMarken(e.baseType || e.typeLine);
     const seltenheit = e.rarity ?? ['Normal', 'Magic', 'Rare', 'Unique'][e.frameType ?? 0] ?? 'Unique';
     const marken = [e.corrupted && 'Corrupted', (e.duplicated || e.mirrored) && 'Mirrored', e.sanctified && 'Sanctified', e.unmodifiable && 'Unmodifiable', e.identified === false && 'Unidentified'].filter((m): m is string => !!m);
     const text = itemText(seltenheit, name ? [name, basis] : [seltenheit === 'Magic' ? ohneMarken(e.typeLine) : basis], e.ilvl ?? 1, spielZeilen(e.implicitMods, 'implicit'), spielZeilen(e.explicitMods), marken);
-    return { platz, name: name || basis, basis, text };
+    const bild = bildVon(e);
+    return { platz, name: name || basis, basis, text, slot, seltenheit: seltenheit.toLowerCase(), werte: grundwerte(e), runen: spielZeilen(e.runeMods).filter((z) => !z.startsWith('Bonded')), ...(bild ? { bild } : {}) };
   }));
-  return { name: c.name, klasse: c.class.replace(/\d+$/, ''), level: c.level, liga: c.league ?? '', zeit, teile };
+  const beiwerk = (c.equipment ?? []).filter((e) => e.inventoryId === 'Flask').sort((a, b) => (a.x ?? 0) - (b.x ?? 0)).flatMap((e): Beiwerk[] => {
+    const bild = bildVon(e);
+    return bild ? [{ name: ohneMarken(e.name || e.typeLine), bild, b: e.w ?? 1, h: e.h ?? 1 }] : [];
+  });
+  return { name: c.name, klasse: dazu.klasse || c.class.replace(/\d+$/, ''), level: c.level, liga: c.league ?? '', zeit, teile, beiwerk, ...(dazu.code ? { code: dazu.code } : {}), ...(dazu.liest ? { liest: true } : {}) };
 }
 
 // ── Path-of-Building-Code ────────────────────────────────────────────────────
@@ -79,7 +93,7 @@ function pobTeil(platz: string, roh: string): Teil {
   const mods = danach.slice(eigene).filter((z) => !istMarke(z)).map(ohnePobMarken);
   const level = Number(/^Item Level:\s*(\d+)/m.exec(zeilen.join('\n'))?.[1] ?? 1);
   const text = itemText(rang, namen, level, danach.slice(0, eigene).map((z) => `${ohnePobMarken(z)} (implicit)`), mods, zeilen.filter(istMarke));
-  return { platz, name: namen[0] ?? '', basis: namen.at(-1) ?? '', text };
+  return { platz, name: namen[0] ?? '', basis: namen.at(-1) ?? '', text, seltenheit: rang.toLowerCase() };
 }
 
 export function ausPobXml(xml: string, zeit: number): Charakter {
@@ -90,7 +104,7 @@ export function ausPobXml(xml: string, zeit: number): Charakter {
   const saetze = [...xml.matchAll(/<ItemSet\b([^>]*)>([\s\S]*?)<\/ItemSet>/g)];
   const satz = (saetze.find((s) => wert(s[1]!, 'id') === wert(kiste, 'activeItemSet')) ?? saetze[0])?.[2] ?? xml;
   const belegt = new Map([...satz.matchAll(/<Slot\b[^>]*>/g)].map((m) => [wert(m[0], 'name'), wert(m[0], 'itemId')]));
-  const teile = PLAETZE.flatMap(([, id, platz]) => { const roh = items.get(belegt.get(id) ?? ''); return roh ? [pobTeil(platz, roh)] : []; });
+  const teile = PLAETZE.flatMap(([, id, platz]) => { const roh = items.get(belegt.get(id) ?? ''); return roh ? [{ ...pobTeil(platz, roh), slot: id }] : []; });
   if (!teile.length) throw new Error('In diesem Build steckt keine Ausrüstung.');
   const klasse = [wert(kopf, 'ascendClassName'), wert(kopf, 'className')].find((k) => k && k !== 'None') ?? 'Charakter';
   return { name: `${klasse} aus Path of Building`, klasse, level: Number(wert(kopf, 'level')) || 1, liga: '', zeit, teile };
@@ -104,7 +118,7 @@ export async function ausPobCode(code: string, zeit: number): Promise<Charakter>
     const bytes = Uint8Array.from(atob(c.replace(/\s/g, '').replaceAll('-', '+').replaceAll('_', '/')), (z) => z.charCodeAt(0));
     xml = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'))).text();
   } catch { throw new Error('Das ist kein vollständiger Path-of-Building-Code. Kopier ihn noch einmal ganz.'); }
-  return ausPobXml(xml, zeit);
+  return { ...ausPobXml(xml, zeit), code: c.replace(/\s/g, '') };
 }
 
 // ── Was sich an einem Teil verbessern lässt ──────────────────────────────────
