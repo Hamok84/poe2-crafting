@@ -1,13 +1,13 @@
 {
  "quelle": "poe.ninja",
  "liga": "Conquerors of Wraeclast",
- "geholt": "2026-12-24T07:23:09.336Z",
+ "geholt": "2026-12-24T07:55:45.532Z",
  "einheit": "Exalted Orb",
  "prices": {
-  "alchemy": 1.307,
-  "fracturing": 799.7,
-  "hinekora": 136500,
-  "vaal": 4.606,
+  "alchemy": 1.291,
+  "fracturing": 804.5,
+  "hinekora": 134200,
+  "vaal": 4.698,
   "katalysator:attribute": 9.09,
   "katalysator:defences": 3.917,
   "katalysator:lightning": 13.17,
@@ -21,10 +21,10 @@
   "katalysator:mana": 3.975,
   "katalysator:speed": 6.321,
   "katalysator:cold": 12.02,
-  "flux:fire": 23.53,
-  "flux:cold": 30.95,
-  "flux:lightning": 21.72,
-  "flux:chaos": 48.4
+  "flux:fire": 23.14,
+  "flux:cold": 30.71,
+  "flux:lightning": 22.26,
+  "flux:chaos": 47.89
  },
  "omens": {
   "OmenofAbyssalEchoes": 716.4,
