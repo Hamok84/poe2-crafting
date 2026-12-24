@@ -699,7 +699,7 @@ export function App() {
   );
   const quellen = <>Preise vom {basis.asOf ? new Date(basis.asOf).toLocaleDateString('de-DE') : 'unbekannten Tag'}, {basis.league ?? 'Liga unbekannt'}. Rechenkern: <a href="https://github.com/Dboire9/POE2_HTC" target="_blank" rel="noreferrer">POE2 HTC</a>, AGPL-3.0.{OEFFENTLICH && <> <a href={QUELLTEXT} target="_blank" rel="noreferrer">Quelltext dieser Seite</a>. Gehört nicht zu Grinding Gear Games.</>}</>;
   const gespeicherte = (crafts.length > 0 || geloescht) && <Crafts weg={geloescht} setWeg={setGeloescht} liste={crafts} offen={item ? craftId : null} kurse={kurse} oeffnen={craftOeffnen} setzen={craftsSetzen} />;
-  if (ausruestung) return <Ausruestung eng={eng} charaktere={charaktere} pob={pob} pobUpdate={pobUpdate} rechner={rechner} kurse={kurse} mitPc={!OEFFENTLICH} speichern={charakterSpeichern} waehlen={teilOeffnen} />;
+  if (ausruestung) return <Ausruestung eng={eng} charaktere={charaktere} pob={pob} pobUpdate={pobUpdate} rechner={rechner} kurse={kurse} handel={handel} liga={basis.league} mitPc={!OEFFENTLICH} speichern={charakterSpeichern} waehlen={teilOeffnen} />;
 
   if (frage) return <Fragebogen eng={eng} frage={frage} weiter={fragen} fertig={wunschItem} />;
 

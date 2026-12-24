@@ -218,7 +218,7 @@ button.neben:disabled { opacity: .55; }
 .teile .lohnt { color: var(--gold); }
 .importweg { display: grid; gap: 12px; margin-top: 14px; }
 .schaden { display: grid; gap: 12px; margin-bottom: 28px; }
-.schaden > button { justify-self: start; }
+.schaden > button, .schaden > a { justify-self: start; }
 .teile .erster { border-color: var(--gold); padding: 14px; }
 .teile .erster b { font-size: 1.25rem; color: var(--gold); }
 .teile .erster small { font-weight: 600; }
@@ -336,6 +336,8 @@ button.feld:hover { border-color: #a98a52; }
 .umschalter button:hover { background: var(--hoch); }
 .umschalter [aria-pressed=true] { border-color: var(--gold); color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold); }
 .heldseite .schaden { margin-bottom: 0; }
+.schaden .teile { gap: 16px; }
+.schaden .teile .neben { margin-top: 6px; }
 .schaden select { max-width: 100%; }
 .heldliste { display: grid; gap: 12px; }
 .heldliste .teile { grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); }

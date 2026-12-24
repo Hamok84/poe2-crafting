@@ -172,6 +172,19 @@ try {
   const frage = JSON.parse(new URL(link).searchParams.get('q'));
   pruefe('Handelslink sucht drei Mods', frage.query.stats[0].filters.length + frage.query.stats.length - 1 >= 3);
 
+  // Der Handelsknopf an den Vorschlägen: neue Mods, Schaden von jetzt, tragbar. Zahlen wie im Spiel: (92+212)/2 + (1+40)/2 mal 2,09.
+  const H = await lade('app/handel.ts');
+  const dolchText = 'Item Class: Daggers\nRarity: Rare\nProbe\nParrying Dagger\n--------\nItem Level: 80\n--------\n83% increased Physical Damage\n16% increased Attack Speed';
+  const dolch = { platz: 'Waffe', slot: 'Weapon 1', name: 'Probe', basis: 'Parrying Dagger', text: dolchText, seltenheit: 'rare', werte: [['Dagger', ''], ['Physical Damage', '92-212'], ['Lightning Damage', '1-40'], ['Attacks per Second', '2.09']].slice(1) };
+  pruefe('DPS der Waffe aus den Grundwerten', H.waffenDps(dolch.werte) === 360 && H.waffenDps([['Evasion Rating', '628']]) === null && H.waffenDps(undefined) === null, String(H.waffenDps(dolch.werte)));
+  const wl = JSON.parse(new URL(H.waffenLink(eng, dolch, 80, 'x')).searchParams.get('q')).query.filters;
+  pruefe('Handel: Waffe mit mehr DPS, die der Charakter tragen kann', wl.type_filters.filters.category.option === 'weapon.dagger' && wl.equipment_filters.filters.dps.min === 361 && wl.req_filters.filters.lvl.max === 80 && H.waffenLink(eng, { ...dolch, werte: undefined }, 80, 'x') === null);
+  const di = L.liesItem(eng, dolchText).item;
+  const krit = (await lade('app/fragen.ts')).alleMods(eng, di.baseId).find((m) => /increased Critical Hit Chance$/.test(m.text));
+  const bl = (neu, werte) => JSON.parse(new URL(H.besserLink(eng, handel, { nr: 0, platz: 'Waffe', slot: 'Weapon 1', text: dolchText, item: di, mods: [{ mod: krit, tier: 3 }], neu }, { ...dolch, werte }, 80, 'x', 'schaden').url).searchParams.get('q')).query;
+  const gruppen = (q) => q.stats.filter((g) => g.filters.length).reduce((n, g) => n + (g.type === 'and' ? g.filters.length : 1), 0);
+  pruefe('Handel: der neue Mod ist Pflicht, der Schaden ersetzt die alten Schadensmods', gruppen(bl(true, dolch.werte)) === 1 && gruppen(bl(false, dolch.werte)) === 1 && bl(false, dolch.werte).filters.equipment_filters.filters.dps.min === 360 && !bl(false, undefined).filters.equipment_filters, `${gruppen(bl(false, dolch.werte))} Mod`);
+
   // Suche: deutsch wie englisch, und jede angebotene Basis muss der Leser wiedererkennen.
   const kalt = pools.suffixes.filter((m) => S.passt('kälteres', m.text)).map((m) => m.text);
   pruefe('deutsche Modsuche', kalt.length > 0 && kalt.every((x) => /cold/i.test(x) && /resist/i.test(x)), kalt.join(' | '));

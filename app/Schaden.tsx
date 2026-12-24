@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Engine } from '../kern/src/lib/engine.ts';
 import type { Charakter } from './charakter.ts';
 import { kosten, kurzname, type Kurse } from './deutsch.ts';
+import type { GearTrade } from '../kern/src/lib/gearTrade.ts';
+import { besserLink, waffenLink } from './handel.ts';
 import type { Antwort as Gerechnet } from './rechner.worker.ts';
 import { auswahl, gewinne, ideen, kostenAuftrag, neueItems, rang, verluste, versuche, zeilen, zieleFuer, type Antwort, type Bewertet, type Idee, type Messwert, type Preis, type Schritt, type Versuch } from './schaden.ts';
 import type { Ziel } from './logik.ts';
@@ -68,7 +70,7 @@ const zahl = (x: number): string => Math.round(x).toLocaleString('de-DE');
 const mehr = (x: number): string => `+${(x * 100).toLocaleString('de-DE', { maximumFractionDigits: x < 0.1 ? 1 : 0 })} %`;
 
 /** Vorschläge für ein Teil (`slot`), das gleich losrechnet, oder auf Knopfdruck für die ganze Ausrüstung. */
-export function Schaden({ eng, c, slot, kurse, waehlen }: { eng: Engine; c: Charakter; slot?: string | undefined; kurse: Kurse | undefined; waehlen: (text: string, ziele: readonly Ziel[]) => void }) {
+export function Schaden({ eng, c, slot, kurse, handel, liga, waehlen }: { eng: Engine; c: Charakter; slot?: string | undefined; kurse: Kurse | undefined; handel: GearTrade | null; liga: string | undefined; waehlen: (text: string, ziele: readonly Ziel[]) => void }) {
   const [messwert, setMesswert] = useState<Messwert>('schaden');
   const [skill, setSkill] = useState(() => skillLesen(c.name));
   const schluessel = (m: Messwert, s: string | undefined): string => JSON.stringify([c.name, c.zeit, slot, s, m]);
@@ -120,9 +122,12 @@ export function Schaden({ eng, c, slot, kurse, waehlen }: { eng: Engine; c: Char
     return { vorn: v, hinten: r };
   }, [stand, slot]);
 
+  const mehrDps = slot && liga && messwert === 'schaden' && stand?.art === 'fertig' && vorn.length === 0 ? waffenLink(eng, c.teile.find((t) => t.slot === slot), c.level, liga) : null;
+
   const karte = (s: Bewertet, erster: boolean) => {
     const weg = verluste(a!.jetzt, s.nachher, messwert);
     const art = s.neu ? 'neues Item, ersetzt deins' : s.statt ? 'Mod tauschen' : 'freier Platz';
+    const kaufen = handel && liga ? besserLink(eng, handel, s, c.teile.find((t) => t.slot === s.slot), c.level, liga, messwert) : null;
     return (
       <li key={`${s.neu}${s.nr}`}>
         <button className={erster ? 'erster' : ''} onClick={() => waehlen(s.text, zieleFuer(s))}>
@@ -132,6 +137,7 @@ export function Schaden({ eng, c, slot, kurse, waehlen }: { eng: Engine; c: Char
           {s.statt && <span>Dafür geht: {kurzname(s.statt.zeile)}</span>}
           {weg.length > 0 && <span className="verlust">Du verlierst {weg.join(', ')}</span>}
         </button>
+        {kaufen && <a className="neben" href={kaufen.url} target="_blank" rel="noreferrer" title={kaufen.ungenau ? 'Ein Mod lässt sich nicht genau suchen, sieh dir die Treffer an.' : undefined}>Im Handel suchen</a>}
       </li>
     );
   };
@@ -156,6 +162,7 @@ export function Schaden({ eng, c, slot, kurse, waehlen }: { eng: Engine; c: Char
       {laeuft && <p className="rechnet" role="status">{stand!.art === 'pob' ? `Path of Building probiert alle Mods durch, rund ${slot ? 10 : 15} Sekunden …` : `Rechnet die Kosten, noch ${stand!.offen} …`}</p>}
       {stand?.art === 'fehler' && <><p className="warnung" role="alert">{stand.text}</p><button className="klein" onClick={() => void los(messwert, skill)}>Noch einmal versuchen</button></>}
       {stand?.art === 'fertig' && vorn.length === 0 && <p>{messwert === 'schaden' && !a?.gruppen.length ? 'Path of Building findet in diesem Build keinen Skill, der Schaden macht.' : hinten.length > 0 ? `Einen günstigen Weg zu mehr ${wort} gibt es hier nicht.` : `Kein einzelner Schritt bringt hier spürbar mehr ${wort}.`}</p>}
+      {mehrDps && <a className="neben" href={mehrDps} target="_blank" rel="noreferrer">Waffe mit mehr DPS im Handel suchen</a>}
       {vorn.length > 0 && <ul className="teile">{vorn.map((s, i) => karte(s, i === 0))}</ul>}
       {hinten.length > 0 && <details key={messwert}><summary>Weitere Schritte ({hinten.length})</summary><ul className="teile">{hinten.map((s) => karte(s, false))}</ul></details>}
       {vorn.length > 0 && (

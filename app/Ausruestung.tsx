@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Engine } from '../kern/src/lib/engine.ts';
 import { ausPobCode, befund, type Befund, type Charakter, type Teil } from './charakter.ts';
+import type { GearTrade } from '../kern/src/lib/gearTrade.ts';
 import type { Kurse } from './deutsch.ts';
 import type { Ziel } from './logik.ts';
 import { Schaden } from './Schaden.tsx';
@@ -18,8 +19,8 @@ const FELD: Record<string, string> = {
 const KLEIN: Record<string, string> = { Amulett: 'Amu\u00adlett', 'Ring 1': 'Ring', 'Ring 2': 'Ring', 'Ring 3': 'Ring' };
 
 /** Der Charakter wie im Spiel: Ausrüstung am Körper, jedes Teil antippbar. Daneben die Vorschläge, darunter alles als Liste. */
-export function Ausruestung({ eng, charaktere, pob, pobUpdate, rechner, kurse, mitPc, speichern, waehlen }: {
-  eng: Engine; charaktere: readonly Charakter[]; pob: boolean; pobUpdate: boolean; rechner: boolean; kurse: Kurse | undefined; mitPc: boolean;
+export function Ausruestung({ eng, charaktere, pob, pobUpdate, rechner, kurse, handel, liga, mitPc, speichern, waehlen }: {
+  eng: Engine; charaktere: readonly Charakter[]; pob: boolean; pobUpdate: boolean; rechner: boolean; kurse: Kurse | undefined; handel: GearTrade | null; liga: string | undefined; mitPc: boolean;
   speichern: (c: Charakter) => void; waehlen: (text: string, ziele?: readonly Ziel[]) => void;
 }) {
   const [gewaehlt, setGewaehlt] = useState('');
@@ -73,13 +74,13 @@ export function Ausruestung({ eng, charaktere, pob, pobUpdate, rechner, kurse, m
         <div className="heldseite">
           {offen
             ? <TeilAnsicht key={offen.platz} teil={offen} selbst={() => waehlen(offen.text)}>
-                {offen.befund.geht && offen.slot && rechner && c.code && <Schaden eng={eng} c={c} slot={offen.slot} kurse={kurse} waehlen={waehlen} />}
+                {offen.befund.geht && offen.slot && rechner && c.code && <Schaden eng={eng} c={c} slot={offen.slot} kurse={kurse} handel={handel} liga={liga} waehlen={waehlen} />}
                 {offen.befund.geht && rechner && !c.code && <Fehlt c={c} />}
               </TeilAnsicht>
             : (
               <>
                 <p>Tipp ein Teil an, dann siehst du, was es besser macht.</p>
-                {rechner && (c.code ? <Schaden eng={eng} c={c} kurse={kurse} waehlen={waehlen} /> : <Fehlt c={c} />)}
+                {rechner && (c.code ? <Schaden eng={eng} c={c} kurse={kurse} handel={handel} liga={liga} waehlen={waehlen} /> : <Fehlt c={c} />)}
                 {pobUpdate && <p className="leise">Für Path of Building liegt ein Update bereit. Ohne das Update fehlen ihm womöglich neue Skills, und die Vorschläge stimmen nicht.</p>}
               </>
             )}

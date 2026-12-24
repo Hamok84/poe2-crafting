@@ -16,7 +16,7 @@ export function Startseite({ charakter, zumCharakter, zumItem, zumWunsch, craft,
       {zurueckholen && <button className="neben" onClick={zurueckholen}>Zurücksetzen rückgängig machen</button>}
       <button className="starthaupt" onClick={zumCharakter}>
         <b>{charakter ? 'Meinen Charakter verbessern' : 'Charakter importieren'}</b>
-        <span>{charakter ? `${charakter.name}, ${charakter.klasse}, Stufe ${charakter.level}` : 'Ausrüstung ansehen wie im Spiel und Vorschläge bekommen'}</span>
+        <span>{charakter ? `${charakter.name}, ${charakter.klasse}, Stufe ${charakter.level}` : 'Ausrüstung, freie Plätze und schwache Mods ansehen'}</span>
         {bilder.length > 3 && <span className="startbilder" aria-hidden="true">{bilder.map((t) => <Bild key={t.platz} teil={t} />)}</span>}
       </button>
       <nav className="startliste" aria-label="Craften">
