@@ -1,13 +1,15 @@
-// Schaden eines Builds mit der Rechenmaschine von Path of Building für PoE 2. Braucht den Ordner POE1/pob-headless,
-// Python und ein installiertes Path of Building. Fehlt eines davon, bietet die Seite die Ansicht nicht an.
+// Schaden eines Builds mit der Rechenmaschine von Path of Building für PoE 2. Braucht ein installiertes
+// Path of Building und Python, das dem Windows-Paket im Ordner python beiliegt. Fehlt eines, bietet die Seite die Ansicht nicht an.
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync, inflateSync } from 'node:zlib';
 
-const HEADLESS = process.env.POB_HEADLESS ?? join(import.meta.dirname, '..', '..', 'POE1', 'pob-headless');
-const PYTHON = process.env.PYTHON_EXE ?? join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Python', 'Python314', 'python.exe');
+const HEADLESS = process.env.POB_HEADLESS ?? join(import.meta.dirname, 'pob');
+const BEIGELEGT = join(import.meta.dirname, '..', 'python', 'python.exe');
+const PYTHON = process.env.PYTHON_EXE ?? (existsSync(BEIGELEGT) ? BEIGELEGT : join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Python', 'Python314', 'python.exe'));
 const da = (p) => access(p).then(() => true, () => false);
 
 export const rechnerDa = async (pob) => (await Promise.all([join(HEADLESS, 'rechnen.lua'), join(HEADLESS, 'lua-wirt.py'), PYTHON, join(pob, 'lua51.dll')].map(da))).every(Boolean);

@@ -1,7 +1,8 @@
 // Packt die Windows-Fassung: entpacken, starten, fertig. Node liegt bei.
 //   node werkzeug/windows-paket.mjs   schreibt dist-windows/PoE2-Crafting-Windows.zip
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -10,13 +11,28 @@ const AUS = join(ORT, 'dist-windows');
 const NAME = `PoE2-Crafting-${Date.now()}`;
 const INHALT = join(AUS, NAME, 'PoE2-Crafting');
 const ZIP = join(AUS, 'PoE2-Crafting-Windows.zip');
+const TAR = 'C:\\Windows\\System32\\tar.exe';
+
+// Python startet die Rechenmaschine von Path of Building (werkzeug/pob/lua-wirt.py). Das kleine Paket von python.org, mit fester Prüfsumme.
+const PYTHON = '3.14.7';
+const PYTHON_SUMME = 'd297e5ff019966817ad8502465176139f2d3d840fa4ed84b13bed399a6ab1f15';
+const PYTHON_ZIP = join(ORT, 'lauf', 'python-paket', `python-${PYTHON}-embed-amd64.zip`);
+if (!existsSync(PYTHON_ZIP)) {
+  const r = await fetch(`https://www.python.org/ftp/python/${PYTHON}/python-${PYTHON}-embed-amd64.zip`);
+  if (!r.ok) throw new Error(`Python nicht geladen: HTTP ${r.status}`);
+  mkdirSync(dirname(PYTHON_ZIP), { recursive: true });
+  writeFileSync(PYTHON_ZIP, Buffer.from(await r.arrayBuffer()));
+}
+if (createHash('sha256').update(readFileSync(PYTHON_ZIP)).digest('hex') !== PYTHON_SUMME) throw new Error(`Prüfsumme von ${PYTHON_ZIP} stimmt nicht.`);
 
 execFileSync(process.execPath, [join(ORT, 'node_modules/vite/bin/vite.js'), 'build', '--logLevel', 'warn'], { cwd: ORT, stdio: 'inherit' });
 mkdirSync(INHALT, { recursive: true });
-for (const d of ['server.mjs', 'zwischenablage.ps1', 'LICENSE', 'dist', 'kern/data/patches/1.0.0/prices.json', 'daten/zusatzpreise.json', 'werkzeug/zusatzpreise.mjs', 'werkzeug/schaden.mjs', 'werkzeug/schaden.lua', 'werkzeug/charakter.lua']) {
+for (const d of ['server.mjs', 'zwischenablage.ps1', 'LICENSE', 'dist', 'kern/data/patches/1.0.0/prices.json', 'daten/zusatzpreise.json', 'werkzeug/zusatzpreise.mjs', 'werkzeug/schaden.mjs', 'werkzeug/schaden.lua', 'werkzeug/charakter.lua', 'werkzeug/pob']) {
   mkdirSync(dirname(join(INHALT, d)), { recursive: true });
   cpSync(join(ORT, d), join(INHALT, d), { recursive: true });
 }
+mkdirSync(join(INHALT, 'python'));
+execFileSync(TAR, ['-xf', PYTHON_ZIP, '-C', join(INHALT, 'python')]);
 cpSync(process.execPath, join(INHALT, 'node.exe'));
 const nodeLizenz = join(dirname(process.execPath), 'LICENSE');
 if (existsSync(nodeLizenz)) cpSync(nodeLizenz, join(INHALT, 'LICENSE-node.txt'));
@@ -38,7 +54,10 @@ writeFileSync(join(INHALT, 'LIESMICH.txt'), `\ufeff${[
   '4. Antippen, was noch drauf soll, und dem angezeigten Schritt folgen. Danach das Item wieder kopieren.', '',
   'Noch kein Item? "Wunsch-Item zusammenstellen" fragt Item, Basis und Mods ab und zeigt den Weg.',
   '"Anfänge vergleichen" zeigt, wann sich eine gekaufte Basis mit fertigen Mods lohnt.',
-  '"Charakter importieren" zeigt deine Ausrüstung wie im Spiel und welche Teile sich verbessern lassen.', '',
+  '"Charakter importieren" zeigt deine Ausrüstung wie im Spiel und welche Teile sich verbessern lassen.',
+  'Ist Path of Building für PoE 2 installiert, rechnet es aus, welcher Mod je Teil am meisten Schaden oder',
+  'Überleben fürs Geld bringt. "Im Handel suchen" öffnet dazu die passende Suche auf der Handelsseite.',
+  'Eine Rechnung dauert rund 10 Sekunden, auf einem langsamen PC länger.', '',
   'Beenden: das schwarze Fenster schließen. Löschen: den Ordner löschen, sonst bleibt nur der',
   'gespeicherte Stand der Seite im Browser.', '',
   'Das Programm liest die Zwischenablage nur, solange Path of Exile 2 im Vordergrund ist, und schickt',
@@ -49,9 +68,10 @@ writeFileSync(join(INHALT, 'LIESMICH.txt'), `\ufeff${[
   'Kein Werkzeug von Dritten kann versprechen, dass Grinding Gear Games es duldet.', '',
   'Rechenkern: POE2 HTC, https://github.com/Dboire9/POE2_HTC',
   'Quelltext: https://github.com/Hamok84/poe2-crafting',
-  'Lizenz: AGPL-3.0, siehe LICENSE. Node.js liegt unter eigener Lizenz bei.',
+  'Lizenz: AGPL-3.0, siehe LICENSE. Node.js und Python liegen unter eigener Lizenz bei',
+  '(LICENSE-node.txt, python\\LICENSE.txt), ein Skript aus Path of Building unter MIT (werkzeug\\pob).',
   'Gehört nicht zu Grinding Gear Games.', '',
 ].join('\r\n')}`);
 
-execFileSync('C:\\Windows\\System32\\tar.exe', ['-a', '-cf', ZIP, '-C', join(AUS, NAME), 'PoE2-Crafting']);
+execFileSync(TAR, ['-a', '-cf', ZIP, '-C', join(AUS, NAME), 'PoE2-Crafting']);
 console.log(`${ZIP}: ${(statSync(ZIP).size / 1e6).toFixed(0)} MB`);

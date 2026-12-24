@@ -1,5 +1,5 @@
 -- Probiert in Path of Building einzelne Mods auf der Ausrüstung aus und sagt, was sie am Schaden ändern.
--- Laden und erste Rechnung übernimmt rechnen.lua aus POE1/pob-headless, danach steht der Build in `build`.
+-- Laden und erste Rechnung übernimmt pob/rechnen.lua, danach steht der Build in `build`.
 --
 --   lua-wirt.py <pob> schaden.lua --kern <rechnen.lua> --auftrag <auftrag.json> --pob <pob> --node <node> --xml <build.xml>
 --

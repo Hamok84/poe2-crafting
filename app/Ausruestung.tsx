@@ -81,6 +81,9 @@ export function Ausruestung({ eng, charaktere, pob, pobUpdate, rechner, kurse, h
               <>
                 <p>Tipp ein Teil an, dann siehst du, was es besser macht.</p>
                 {rechner && (c.code ? <Schaden eng={eng} c={c} kurse={kurse} handel={handel} liga={liga} waehlen={waehlen} /> : <Fehlt c={c} />)}
+                {mitPc && !rechner && (pob
+                  ? <p className="leise">Für Vorschläge fehlt der Ordner „python“. Entpack die ZIP-Datei neu.</p>
+                  : <p className="leise">Mit <a href="https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases/latest" target="_blank" rel="noreferrer">Path of Building für PoE 2</a> auf diesem PC steht hier auch, welcher Mod am meisten Schaden oder Überleben fürs Geld bringt.</p>)}
                 {pobUpdate && <p className="leise">Für Path of Building liegt ein Update bereit. Ohne das Update fehlen ihm womöglich neue Skills, und die Vorschläge stimmen nicht.</p>}
               </>
             )}
