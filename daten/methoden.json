@@ -1,0 +1,49 @@
+{
+  "stand": "2026-12-24",
+  "spielversion": "1.0.0, Conquerors of Wraeclast",
+  "beleg": {
+    "spiel": "Wirkung und Chance folgen aus dem Item-Text und den Spieldaten.",
+    "geschaetzt": "Die Wirkung steht im Item-Text, die Chance ist geschätzt oder angenommen.",
+    "offen": "Es gibt keine belastbare Zahl. Der Rechner benutzt die Methode nicht."
+  },
+  "quellen": {
+    "waehrung": "https://poe2db.tw/us/Stackable_Currency",
+    "omen": "https://poe2db.tw/us/Omen",
+    "fracturing": "https://poe2db.tw/us/Fracturing_Orb",
+    "alchemy": "https://poe2db.tw/us/Orb_of_Alchemy",
+    "vaal": "https://poe2db.tw/us/Vaal_Orb",
+    "hinekora": "https://poe2db.tw/us/Hinekoras_Lock",
+    "umschmieden": "https://poe2db.tw/us/Reforging_Bench",
+    "flux": "https://poe2db.tw/us/Chilling_Flux",
+    "recombinator": "https://poe2db.tw/us/Recombinator",
+    "qualitaet": "https://exiledesk.com/en/blog/catalysing-exaltation-multiplier/",
+    "mindeststufe": "https://pathofexile2.wiki.fextralife.com/Greater_Orb_of_Transmutation",
+    "aenderungen": "https://www.exiledbench.com/blog/poe2-1-0-crafting-changes",
+    "kern": "https://github.com/Dboire9/POE2_HTC"
+  },
+  "methoden": [
+    { "name": "Orb of Transmutation, Orb of Augmentation", "wirkung": "Macht ein weißes Item magisch und gibt ihm einen Mod, der zweite Orb gibt den zweiten.", "chance": "Nach dem Gewicht der Mods. Greater ab Modlevel 44, Perfect ab 70.", "beleg": "spiel", "gerechnet": true, "preis": ["transmute", "augment"], "quelle": ["waehrung", "mindeststufe"] },
+    { "name": "Regal Orb", "wirkung": "Macht ein magisches Item selten und gibt einen Mod dazu.", "chance": "Nach dem Gewicht der Mods. Greater ab Modlevel 35, Perfect ab 50.", "beleg": "spiel", "gerechnet": true, "preis": ["regal"], "quelle": ["waehrung"] },
+    { "name": "Orb of Alchemy", "wirkung": "Macht ein weißes oder magisches Item selten, mit vier zufälligen Mods. Vorhandene Mods gehen verloren.", "chance": "Vier Mods nacheinander nach Gewicht. Dass es genau so gezogen wird, ist angenommen.", "beleg": "geschaetzt", "gerechnet": true, "preis": ["alchemy"], "quelle": ["alchemy"] },
+    { "name": "Exalted Orb", "wirkung": "Gibt einem seltenen Item einen Mod.", "chance": "Nach dem Gewicht der Mods. Greater ab Modlevel 35, Perfect ab 50.", "beleg": "spiel", "gerechnet": true, "preis": ["exalt"], "quelle": ["waehrung"] },
+    { "name": "Omen of Sinistral und Dextral Exaltation", "wirkung": "Der nächste Exalted Orb gibt nur ein Präfix (Sinistral) oder nur ein Suffix (Dextral).", "chance": "Nach dem Gewicht der Mods dieser Seite.", "beleg": "spiel", "gerechnet": true, "preis": ["OmenofSinistralExaltation", "OmenofDextralExaltation"], "quelle": ["omen"] },
+    { "name": "Omen of Greater Exaltation", "wirkung": "Der nächste Exalted Orb gibt zwei Mods.", "chance": "Zwei Mods nacheinander nach Gewicht.", "beleg": "spiel", "gerechnet": true, "preis": ["OmenofGreaterExaltation"], "quelle": ["omen"] },
+    { "name": "Omen of Catalysing Exaltation", "wirkung": "Der nächste Exalted Orb verbraucht die ganze Qualität und trifft dafür eher einen Mod der passenden Sorte. Nur Ringe und Amulette.", "chance": "Bei 20 % Qualität wiegen passende Mods 5-mal so viel. Das ist aus Versuchen der Community geschätzt. Gerechnet wird mit 20 Katalysatoren je Versuch, 1 % je Stück angenommen.", "beleg": "geschaetzt", "gerechnet": true, "preis": ["OmenofCatalysingExaltation"], "quelle": ["omen", "qualitaet"] },
+    { "name": "Chaos Orb", "wirkung": "Nimmt einen zufälligen Mod herunter und setzt einen neuen.", "chance": "Jeder Mod geht gleich oft, der neue kommt nach Gewicht. Greater ab Modlevel 35, Perfect ab 50.", "beleg": "spiel", "gerechnet": true, "preis": ["chaos", "chaos_greater", "chaos_perfect"], "quelle": ["waehrung"] },
+    { "name": "Omen of Sinistral und Dextral Erasure", "wirkung": "Der nächste Chaos Orb nimmt nur ein Präfix oder nur ein Suffix herunter. Der neue Mod kann auf beiden Seiten landen.", "chance": "Jeder Mod dieser Seite geht gleich oft.", "beleg": "spiel", "gerechnet": true, "preis": ["OmenofSinistralErasure", "OmenofDextralErasure"], "quelle": ["omen"] },
+    { "name": "Omen of Whittling", "wirkung": "Der nächste Chaos Orb nimmt den Mod mit dem niedrigsten Level herunter.", "chance": "Der Rechner merkt sich nicht, welches Level die übrigen Mods haben. Eine Rechnung mit Durchschnitten hat die Nachprüfung nicht bestanden.", "beleg": "offen", "gerechnet": false, "preis": ["OmenofWhittling"], "quelle": ["omen", "kern"] },
+    { "name": "Orb of Annulment", "wirkung": "Nimmt einen zufälligen Mod herunter. Mit Sinistral oder Dextral Annulment nur von einer Seite, mit Omen of Light nur den aus der Desecration.", "chance": "Jeder Mod geht gleich oft, bei Omen of Light sicher.", "beleg": "spiel", "gerechnet": true, "preis": ["annul", "OmenofSinistralAnnulment", "OmenofDextralAnnulment", "OmenofLight"], "quelle": ["waehrung", "omen"] },
+    { "name": "Fracturing Orb", "wirkung": "Setzt einen zufälligen Mod für immer fest. Das Item braucht mindestens vier Mods, einer aus der Desecration zählt nicht mit.", "chance": "Jeder der Mods gleich oft. Der Item-Text sagt nur „random“, die gleiche Verteilung ist angenommen.", "beleg": "geschaetzt", "gerechnet": true, "preis": ["fracturing"], "quelle": ["fracturing", "aenderungen"] },
+    { "name": "Forgemarks", "wirkung": "Markiert Mods, beim Aufdecken werden sie durch neue ersetzt, und die sitzen fest.", "chance": "Nach dem Gewicht der Mods.", "beleg": "geschaetzt", "gerechnet": true, "preis": [], "quelle": ["kern"] },
+    { "name": "Essences und Alloys", "wirkung": "Setzen einen bestimmten Mod. Perfect Essences und Alloys nehmen dafür einen zufälligen herunter, mit Omen of Crystallisation nur von einer Seite.", "chance": "Der Mod ist sicher, zufällig ist nur, welcher geht.", "beleg": "spiel", "gerechnet": true, "preis": ["OmenofSinistralCrystallisation", "OmenofDextralCrystallisation"], "quelle": ["waehrung", "omen"] },
+    { "name": "Desecration", "wirkung": "Ein Knochen setzt einen Mod, von dreien darfst du einen wählen. Omen bestimmen Seite und Sorte oder lassen dich einmal neu würfeln.", "chance": "Geschätzt, das Spiel veröffentlicht die Gewichte nicht.", "beleg": "geschaetzt", "gerechnet": true, "preis": ["OmenofSinistralNecromancy", "OmenofDextralNecromancy", "OmenofAbyssalEchoes"], "quelle": ["omen", "kern"] },
+    { "name": "Flux", "wirkung": "Macht aus einer zufälligen Elementarresistenz auf dem Item eine andere: Blazing wird Fire, Chilling wird Cold, Crackling wird Lightning, Void wird Chaos.", "chance": "Sicher, wenn nur eine passende Resistenz drauf ist. Dass Fire, Cold und Lightning dabei ihre Stufe behalten, ist aus den gleichen Wertetabellen geschlossen.", "beleg": "geschaetzt", "gerechnet": true, "nurWenn": "Wird gerechnet, wenn du genau eine der drei Resistenzen Fire, Cold oder Lightning willst und höchstens eine andere davon schon auf dem Item ist. Void Flux nicht, weil Chaos andere Werte hat.", "preis": ["flux:fire", "flux:cold", "flux:lightning", "flux:chaos"], "quelle": ["flux", "aenderungen"] },
+    { "name": "Vaal Orb", "wirkung": "Verändert das Item unvorhersehbar und macht es corrupted. Danach geht nichts mehr.", "chance": "Das Spiel veröffentlicht keine Chancen.", "beleg": "offen", "gerechnet": false, "preis": ["vaal"], "quelle": ["vaal"] },
+    { "name": "Drei Items umschmieden", "wirkung": "Drei gleichartige Items werden an der Reforging Bench zu einem neuen.", "chance": "Keine Chancen bekannt, auch der Preis der drei Items ist jedes Mal ein anderer.", "beleg": "offen", "gerechnet": false, "preis": [], "quelle": ["umschmieden"] },
+    { "name": "Hinekora's Lock", "wirkung": "Zeigt vorher, was die nächste Währung auf dem Item bewirkt.", "chance": "Der Rechner bildet das Vorausschauen nicht ab. Wegen des Preises lohnt es sich nur bei Items, die sehr viel mehr wert sind.", "beleg": "offen", "gerechnet": false, "preis": ["hinekora"], "quelle": ["hinekora"] },
+    { "name": "Omen of Putrefaction", "wirkung": "Ersetzt bei der Desecration alle Mods durch bis zu sechs unenthüllte und macht das Item corrupted.", "chance": "Keine Chancen bekannt.", "beleg": "offen", "gerechnet": false, "preis": ["OmenofPutrefaction"], "quelle": ["omen"] },
+    { "name": "Bloodvials", "wirkung": "Erzwingen beim Forgemark einen Mod aus einer bestimmten Gruppe.", "chance": "Die genauen Regeln und Mods der Gruppen sind nicht belegt.", "beleg": "offen", "gerechnet": false, "preis": [], "quelle": ["aenderungen"] },
+    { "name": "Omen of Coronation, Homogenising, Alchemy und Greater Annulment", "wirkung": "Stehen in den Spieldaten, etwa „Regal Orb gibt nur ein Präfix“ oder „Annulment nimmt zwei Mods“.", "chance": "Auf poe.ninja hat keines davon in dieser Liga einen Preis. Ob sie noch fallen, ist nicht belegt.", "beleg": "offen", "gerechnet": false, "preis": [], "quelle": ["omen"] },
+    { "name": "Recombinator", "wirkung": "Verbindet zwei Items derselben Art zu einem.", "chance": "Ob es ihn in Path of Exile 2 gerade gibt, ist nicht belegt.", "beleg": "offen", "gerechnet": false, "preis": [], "quelle": ["recombinator"] }
+  ]
+}

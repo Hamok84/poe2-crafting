@@ -247,3 +247,12 @@ button.neben:disabled { opacity: .55; }
   .blatt.anmerken { height: auto; max-height: 88dvh; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+.methoden { list-style: none; margin: 0; padding: 0; }
+.methoden li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 10px 0; border-top: 1px solid var(--linie); }
+.methoden p { grid-column: 1 / -1; margin: 0; max-width: 62ch; }
+.methoden em { font-style: normal; color: var(--leise); }
+.methoden .quellen { font-size: .94rem; }
+.methoden a { display: inline-block; padding: 12px 14px 12px 0; }
+.fluxwahl { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid #6b7683; border-radius: 10px; background: var(--flaeche); }
+.fluxwahl p { margin: 0; max-width: 62ch; }

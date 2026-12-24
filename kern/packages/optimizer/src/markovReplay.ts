@@ -21,7 +21,7 @@ import {
   ANCIENT_BONE_FLOOR, DESECRATION_OFFER_COUNT, desecrationOmenForMod, essenceRivals, lowestLevelMods,
 } from '../../engine/src/probability.ts';
 import { limitsOf } from '../../engine/src/item.ts';
-import type { McAction } from './markovActions.ts';
+import { CHAOS_FLOOR, QUALITAET_FAKTOR, type McAction } from './markovActions.ts';
 import type { McState, McTarget, StateEncoder, StateKey } from './markovState.ts';
 import { BRICK_KEY, bit, classifyStart, encodeState as encodeStateRaw, forgedKey, isBrick } from './markovState.ts';
 import { mulberry32 } from './simulate.ts';
@@ -177,7 +177,7 @@ export function replayPolicy(ctx: ReplayContext, opts: ReplayOptions): ReplayRep
    * The item's state and the key the policy files it under. A plan that can Forgemark began with nothing
    * fractured, so a fractured mod is a reveal's: its state carries the tag, spelt raw as the forged classes are.
    */
-  const forging = [...policy.values()].some((a) => a.currency === 'forgemark');
+  const forging = [...policy.values()].some((a) => a.currency === 'forgemark' || a.currency === 'fracturing');
   const stateOf = (item: ItemState): McState => classifyStart(data, item, list, idxOf, blocks, forging);
   const keyOf = (s: McState): StateKey => (s.forge === undefined
     ? encode(s.present, s.blocked, s.jp, s.js, s.flagged, s.rarity)
@@ -307,7 +307,11 @@ export function replayPolicy(ctx: ReplayContext, opts: ReplayOptions): ReplayRep
       case 'exalt': {
         const into: Rarity = action.currency === 'transmute' || action.currency === 'augment' ? 'magic' : 'rare';
         const side = action.currency === 'exalt' ? action.side : undefined;
-        return add(item, CURRENCY_FLOOR[action.currency][action.strength], side, into) ?? 'nothing-rolls';
+        const merkmal = action.currency === 'exalt' ? action.catalyst : undefined;
+        const floor = CURRENCY_FLOOR[action.currency][action.strength];
+        const eins = add(item, floor, side, into, undefined, merkmal);
+        if (!eins) return 'nothing-rolls';
+        return action.currency === 'exalt' && action.double ? add(eins, floor, side, into, undefined, merkmal) ?? eins : eins;
       }
       case 'annul': {
         if (!action.light) return remove(item, action.side);
@@ -320,8 +324,21 @@ export function replayPolicy(ctx: ReplayContext, opts: ReplayOptions): ReplayRep
         if (action.named) return undefined;
         // Remove — the lowest-level mod under an Omen of Whittling — then roll one at base strength on
         // what is left; if nothing can roll, the removal stands alone, exactly as `chaosOutcomes` has it.
-        const mid = action.whittling ? remove(item, undefined, new Set(lowestLevelMods(data, item))) : remove(item);
-        return add(mid, 0, undefined, mid.rarity) ?? mid;
+        const mid = action.whittling ? remove(item, undefined, new Set(lowestLevelMods(data, item))) : remove(item, action.side);
+        return add(mid, CHAOS_FLOOR[action.strength ?? 'base'], undefined, mid.rarity) ?? mid;
+      }
+      case 'alchemy': {
+        let neu: ItemState = { ...item, rarity: 'rare', prefixes: [], suffixes: [] };
+        for (let i = 0; i < 4; i++) neu = add(neu, 0, undefined, 'rare') ?? neu;
+        return neu;
+      }
+      case 'fracturing': {
+        const alle = [...item.prefixes, ...item.suffixes];
+        const moeglich = alle.filter((p) => !isFlagged(p));
+        if (moeglich.length < 4 || alle.some((p) => p.fractured)) return undefined;
+        const wahl = moeglich[Math.floor(rng() * moeglich.length)]!;
+        const fest = (l: readonly PlacedMod[]): PlacedMod[] => l.map((p) => (p === wahl ? { ...p, fractured: true } : p));
+        return { ...item, prefixes: fest(item.prefixes), suffixes: fest(item.suffixes) };
       }
       case 'restart':
         return start;
@@ -575,10 +592,14 @@ const capOf = (rarity: Rarity, side: AffixType): number =>
   (rarity === 'rare' ? (side === 'prefix' ? limits.prefixes : limits.suffixes) : rarity === 'magic' ? 1 : 0);
 
 /** Every pool mod's weight inside [floor, item level] — the window `modTierWeight` sums — once per floor. */
-const weightCache = new Map<number, Float64Array>();
-const weightsAt = (floor: number): Float64Array => {
-  let w = weightCache.get(floor);
-  if (!w) { w = Float64Array.from(poolMods, (m) => modTierWeight(m, floor, level)); weightCache.set(floor, w); }
+const weightCache = new Map<string, Float64Array>();
+const weightsAt = (floor: number, merkmal = ''): Float64Array => {
+  const k = `${floor}|${merkmal}`;
+  let w = weightCache.get(k);
+  if (!w) {
+    w = Float64Array.from(poolMods, (m) => modTierWeight(m, floor, level) * (merkmal && m.tags?.includes(merkmal) ? QUALITAET_FAKTOR : 1));
+    weightCache.set(k, w);
+  }
   return w;
 };
 
@@ -592,6 +613,8 @@ const add = (
   /** A Forgemark reveal: what lands is fractured. The marked mods have left the item, so their families
    *  CAN come back (the maintainer's ruling, 2026-12-21) — the draw is the plain one. */
   reveal?: true,
+  /** Omen of Catalysing Exaltation: Mods mit diesem Merkmal wiegen schwerer. */
+  merkmal?: string,
 ): ItemState | undefined => {
   const onItem = [...item.prefixes, ...item.suffixes];
   for (const p of onItem) {
@@ -600,7 +623,7 @@ const add = (
       occupied[f] = 1;
     }
   }
-  const weights = weightsAt(floor);
+  const weights = weightsAt(floor, merkmal);
   const prefixOpen = side !== 'suffix' && item.prefixes.length < capOf(into, 'prefix');
   const suffixOpen = side !== 'prefix' && item.suffixes.length < capOf(into, 'suffix');
   let total = 0;

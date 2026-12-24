@@ -46,7 +46,12 @@ export const ECHOES_OMEN = 'OmenofAbyssalEchoes';
  * the essence currencies read `add`; everything else still ignores mod ids entirely.
  */
 export interface PricedStep {
-  readonly currency: PlanStep['currency'];
+  // LOKALE ÄNDERUNG gegenüber POE2 HTC (24.12.2026): Orb of Alchemy und Fracturing Orb als eigene Schritte.
+  readonly currency: PlanStep['currency'] | 'alchemy' | 'fracturing';
+  /** Omen of Catalysing Exaltation: das Merkmal, dessen Katalysator vorher auf 20 % gebracht und verbraucht wird. */
+  readonly catalyst?: string;
+  /** Omen of Greater Exaltation auf einem Exalted Orb: zwei Mods statt einem. */
+  readonly double?: true;
   /**
    * Orb strength — transmute/augment/regal/exalt **and chaos**.
    *
@@ -81,6 +86,14 @@ export interface PricedStep {
    */
   readonly marks?: { readonly length: number };
 }
+
+/** Der Preisschlüssel eines Katalysators, nach dem Merkmal, das er verstärkt. */
+export const katalysatorKey = (merkmal: string): string => `katalysator:${merkmal}`;
+/**
+ * Katalysatoren bis 20 % auf einem seltenen Ring oder Amulett. ANNAHME: 1 % je Stück. Das Spiel gibt bei
+ * niedrigem Item-Level mehr, eine Tabelle dazu war nicht zu finden. Es wird also eher zu teuer gerechnet.
+ */
+export const KATALYSATOREN_JE_EXALT = 20;
 
 /** How many of its orb a step spends: one per mark on a Forgemark, one otherwise. */
 function orbCount(step: PricedStep): number {
@@ -211,9 +224,11 @@ export function currencyKey(step: PricedStep): string {
 export function stepOmenIds(step: PricedStep): string[] {
   switch (step.currency) {
     case 'exalt':
-      if (step.constrainTo === 'prefix') return ['OmenofSinistralExaltation'];
-      if (step.constrainTo === 'suffix') return ['OmenofDextralExaltation'];
-      return [];
+      return [
+        ...(step.constrainTo === 'prefix' ? ['OmenofSinistralExaltation'] : step.constrainTo === 'suffix' ? ['OmenofDextralExaltation'] : []),
+        ...(step.double ? ['OmenofGreaterExaltation'] : []),
+        ...(step.catalyst ? ['OmenofCatalysingExaltation'] : []),
+      ];
     // A throwaway Exalt forced onto one side spends the same Exaltation omen. A Regal takes no side
     // omen here — none is modelled for a named Regal either — and its odds ignore the field to match.
     case 'throwaway':
@@ -285,7 +300,10 @@ export function stepOmenIds(step: PricedStep): string[] {
  * A sheet with no `bones` block is left untouched, so older data keeps working off the flat key.
  */
 export function pricesForBase(prices: Prices, base: ItemBase): Prices {
-  return withForgemarks(withBone(prices, base), base);
+  const p = withForgemarks(withBone(prices, base), base);
+  // Katalysatoren gehen nur auf Ringe und Amulette (Juwelen haben eigene, die rechnet hier niemand).
+  if (/^(Rings|Amulets)$/.test(base.category)) return p;
+  return { ...p, currency: Object.fromEntries(Object.entries(p.currency).filter(([k]) => !k.startsWith('katalysator:'))) };
 }
 
 /** The flat keys a Forgemark step is priced under, one per grade (`currencyKey`). */
@@ -362,6 +380,7 @@ export function allowsStep(policy: CurrencyPolicy | undefined, step: PricedStep)
   // excluded by LEVEL (`essence_greater`, currencyPrefs.ts). Both name the step, so either keeps it out —
   // until 2026-11-13 only the per-essence key was read, and excluding a level excluded nothing.
   if (key.startsWith('essence:') && policy.excluded.has(legacyEssenceKey(step))) return false;
+  if (step.catalyst && policy.excluded.has(katalysatorKey(step.catalyst))) return false;
   return !stepOmenIds(step).some((id) => policy.excluded.has(id));
 }
 
@@ -379,6 +398,7 @@ export function stepIsPriced(prices: Prices, step: PricedStep): boolean {
   const key = currencyKey(step);
   const orb = prices.currency[key] !== undefined
     || (key.startsWith('essence:') && prices.currency[legacyEssenceKey(step)] !== undefined);
+  if (step.catalyst && prices.currency[katalysatorKey(step.catalyst)] === undefined) return false;
   return orb && stepOmenIds(step).every((id) => prices.omens[id] !== undefined);
 }
 
@@ -463,7 +483,8 @@ export function stepCost(prices: Prices, step: PricedStep): number {
   const base = orbPrice(prices, step, currencyKey(step)) * orbCount(step);
   // Up front only: the Echoes omen is paid on a reroll, if one happens — see ECHOES_OMEN.
   const omens = stepOmenIds(step).reduce((sum, id) => (id === ECHOES_OMEN ? sum : sum + (prices.omens[id] ?? 0)), 0);
-  return base + omens;
+  const qualitaet = step.catalyst ? KATALYSATOREN_JE_EXALT * (prices.currency[katalysatorKey(step.catalyst)] ?? 0) : 0;
+  return base + omens + qualitaet;
 }
 
 /** One thing a step spends, by its sheet key, and what the sheet charges for it. */
@@ -486,6 +507,10 @@ export function stepPriceParts(prices: Prices, step: PricedStep): PricePart[] {
   const key = currencyKey(step);
   // One part per orb SPENT, so a two-mark Forgemark counts two Forgemarks wherever parts are counted.
   const parts: PricePart[] = Array.from({ length: orbCount(step) }, () => ({ key, kind: 'orb' as const, price: orbPrice(prices, step, key) }));
+  if (step.catalyst) {
+    const k = katalysatorKey(step.catalyst);
+    for (let i = 0; i < KATALYSATOREN_JE_EXALT; i++) parts.push({ key: k, kind: 'orb', price: prices.currency[k] ?? 0 });
+  }
   for (const id of stepOmenIds(step)) if (id !== ECHOES_OMEN) parts.push({ key: id, kind: 'omen', price: prices.omens[id] ?? 0 });
   return parts;
 }

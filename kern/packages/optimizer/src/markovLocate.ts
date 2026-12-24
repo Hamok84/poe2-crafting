@@ -8,7 +8,7 @@
 import type { ItemState, PatchData } from '../../engine/src/types.ts';
 import type { RouteTable } from './markovRoute.ts';
 import type { McTarget, StateKey } from './markovState.ts';
-import { bit, classifyStart } from './markovState.ts';
+import { BRICK_KEY, bit, classifyStart, encodeState, forgedKey, isBrick } from './markovState.ts';
 import { encoderFor } from './markovSymmetry.ts';
 
 export type Located =
@@ -43,9 +43,19 @@ export function keyOfItem(table: RouteTable, data: PatchData, item: ItemState): 
 
   // A fractured mod no position names is part of the BASE for this craft (TODO 28): the plan was solved
   // with one prefix or suffix fewer and that family gone. An item locked differently is another craft.
+  // LOKALE ÄNDERUNG (24.12.2026): Begann der Plan ohne festen Mod, stammt ein fester aus Forgemark oder Fracturing Orb.
+  const geschmiedet = at.locked.length === 0 && !at.fractured.some(Boolean)
+    && [...item.prefixes, ...item.suffixes].some((p) => p.fractured === true);
+  if (geschmiedet) {
+    const g = classifyStart(data, item, list, idxOf, new Map(at.blocks), true);
+    const schluessel = isBrick(g) || g.forge === undefined ? BRICK_KEY
+      : forgedKey(encodeState(g.present, g.blocked, g.jp, g.js, g.flagged, g.rarity), g.forge);
+    const index = table.keys.indexOf(schluessel);
+    if (index >= 0) return { ok: true, key: schluessel, index, ...(item.level !== at.level ? { level: item.level } : {}) };
+  }
   const lockedHere = [...item.prefixes, ...item.suffixes]
     .filter((p) => p.fractured === true && !idxOf.has(p.modId)).map((p) => p.modId).sort();
-  if (lockedHere.join('|') !== at.locked.join('|')) {
+  if (geschmiedet || lockedHere.join('|') !== at.locked.join('|')) {
     return {
       ok: false,
       reason: lockedHere.length > at.locked.length || at.locked.length === 0

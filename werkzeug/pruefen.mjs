@@ -1,14 +1,32 @@
 // Prüft Einlesen, Rechnen, Mitlaufen und deutsche Texte am echten Rechenkern.
-//   node werkzeug/pruefen.mjs
+//   node werkzeug/pruefen.mjs             alle Teile nebeneinander
+//   node werkzeug/pruefen.mjs --teil 3     nur dieser
 import { createServer } from 'vite';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
+import { spawn } from 'node:child_process';
+
+import { ergaenzt } from './zusatzpreise.mjs';
 
 const ORT = join(import.meta.dirname, '..');
+const TEILE = 5;
+const TEIL = Number(process.argv[process.argv.indexOf('--teil') + 1]) || 0;
+if (!TEIL) {
+  const laeufe = await Promise.all(Array.from({ length: TEILE }, (_, i) => new Promise((ende) => {
+    const k = spawn(process.execPath, [import.meta.filename, '--teil', String(i + 1)], { windowsHide: true });
+    let aus = '';
+    for (const x of [k.stdout, k.stderr]) x.setEncoding('utf8').on('data', (d) => { aus += d; });
+    k.on('close', (code) => { console.log(`── Teil ${i + 1}, ${(performance.now() / 1000).toFixed(0)} s\n${aus.trimEnd()}`); ende({ code, gut: aus.match(/^ok /gm)?.length ?? 0 }); });
+  })));
+  const kaputt = laeufe.filter((x) => x.code !== 0).length;
+  console.log(kaputt ? `\n${kaputt} von ${TEILE} Teilen gescheitert.` : `\nAlle ${laeufe.reduce((n, x) => n + x.gut, 0)} Prüfungen bestanden.`);
+  process.exit(kaputt ? 1 : 0);
+}
 globalThis.fetch = async (adresse) => {
   const name = /(mods|base_items|prices|preise)\.json/.exec(String(adresse))[1];
-  return new Response(await readFile(join(ORT, 'kern/data/patches/1.0.0', `${name === 'preise' ? 'prices' : name}.json`)));
+  const text = await readFile(join(ORT, 'kern/data/patches/1.0.0', `${name === 'preise' ? 'prices' : name}.json`), 'utf8');
+  return new Response(/^pr/.test(name) ? JSON.stringify(ergaenzt(JSON.parse(text), JSON.parse(await readFile(join(ORT, 'daten/zusatzpreise.json'), 'utf8')))) : text);
 };
 
 const vite = await createServer({ configFile: join(ORT, 'vite.config.ts'), server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom', logLevel: 'error' });
@@ -53,6 +71,22 @@ try {
     const r = runSolve(eng, L.auftrag(eng, item, z, 1, stufe));
     return { m: r.markov, r, ms: Date.now() - t };
   };
+  const handel = JSON.parse(await readFile(join(ORT, 'kern/data/trade/gear-stats.json'), 'utf8'));
+  const S = await lade('app/suche.ts');
+  const alle = S.basen(eng);
+  const W = await lade('app/start.ts');
+  const ringBasis = alle.find((x) => x.art === 'Rings');
+  const ring = L.liesItem(eng, S.basisText(ringBasis, 82)).item;
+  const ringPool = E.listMods(eng.data, ring.baseId);
+  const vom = (seite, muster) => ({ modId: ringPool[seite].find((m) => muster.test(m.text) && m.source === 'normal').id, tier: 3 });
+  const [leben, rfeuer, rkalt] = [vom('prefixes', /maximum Life/), vom('suffixes', /Fire Res/), vom('suffixes', /Cold Res/)];
+  const wunsch3 = [leben, rfeuer, rkalt];
+  const H = await lade('app/eigen.ts');
+  const FM = await lade('app/fragen.ts');
+  const goldring = L.liesItem(eng, S.basisText(alle.find((x) => x.name === 'Gold Ring'), 82)).item;
+  const vier = [leben, vom('suffixes', /to Strength$/), vom('prefixes', /Rarity of Items/), rfeuer];
+  const weiss = L.liesItem(eng, kopf('Normal', [name]));
+  if (TEIL === 1) {
   const a = loese(l.item, ziele);
   pruefe('Weg für seltenes Item', a.m.feasible && a.m.expectedCost > 0 && !!a.m.routes, `${D.kosten(a.m.expectedCost, E.priceBasis(eng).rates)}, ${a.m.bound}, ${a.ms} ms`);
   // Gegenprobe: derselbe Plan an echten Item-Verläufen gewürfelt, muss im Mittel dasselbe kosten.
@@ -75,7 +109,6 @@ try {
   pruefe('Fehlschlag ist nicht fertig', n2 !== null && !n2.isGoal && !!n2.action, n2?.action ?? wo2.reason);
 
   // Weiße Basis und magisches Item.
-  const weiss = L.liesItem(eng, kopf('Normal', [name]));
   pruefe('weiße Basis gelesen', weiss.ok && weiss.item.seltenheit === 'normal', weiss.fehler);
   const b = loese(weiss.item, [{ modId: tempo.id, tier: 3 }, { modId: feuer.id, tier: 5 }]);
   pruefe('Weg ab weißer Basis', b.m.feasible && b.m.expectedCost > 0, `${D.kosten(b.m.expectedCost, E.priceBasis(eng).rates)}, ${b.ms} ms`);
@@ -102,19 +135,47 @@ try {
   const texte = a.m.edges.slice(0, 200).map((k) => D.ausgang(a.m.nodes.find((n) => n.key === k.from), a.m.nodes.find((n) => n.key === k.to), k));
   pruefe('Ausgänge haben Text', texte.every((t) => t && !/undefined|NaN/.test(t)), texte[0]);
 
+  {
+  // Die Methoden-Datenbank: Was als gerechnet gilt, muss einen Preis haben, und jede Quelle muss es geben.
+  const db = JSON.parse(await readFile(join(ORT, 'daten/methoden.json'), 'utf8'));
+  const ohnePreis = db.methoden.filter((x) => x.gerechnet).flatMap((x) => x.preis.filter((k) => !((eng.prices.omens[k] ?? eng.prices.currency[k]) > 0)));
+  const falsch = db.methoden.filter((x) => !db.beleg[x.beleg] || x.quelle.some((q) => !db.quellen[q]) || (x.beleg === 'offen') === x.gerechnet);
+  pruefe('Methoden-Datenbank vollständig', db.methoden.length > 20 && ohnePreis.length === 0 && falsch.length === 0, [...ohnePreis, ...falsch.map((x) => x.name)].join(', '));
+
+  // Flux: mit drei erlaubten Resistenzen billiger als mit einer, und nur, wenn genau eine gewünscht ist.
+  const F = await lade('app/flux.ts');
+  const fluxRing = { baseId: 'Rings', name: '', basis: 'Rings', level: 82, seltenheit: 'normal', mods: [], hinweise: [] };
+  const ringPools = E.listMods(eng.data, 'Rings');
+  const rm = (s, re, tier) => ({ modId: ringPools[s].find((x) => re.test(x.text) && x.source === 'normal').id, tier });
+  const kalt1 = [rm('prefixes', /maximum Life/, 1), rm('suffixes', /Cold Resistance/, 1)];
+  const fl = F.fluxFuer(eng, fluxRing, kalt1);
+  const mitF = fl && runSolve(eng, F.fluxAuftrag(eng, fluxRing, kalt1, fl, 1, 'normal', false)).markov;
+  const ohneF = loese(fluxRing, kalt1).m;
+  pruefe('Flux am Ende ist billiger', fl?.name === 'Chilling Flux' && !!mitF.routes && mitF.expectedCost + fl.preis < ohneF.expectedCost, fl ? `${ohneF.expectedCost.toFixed(0)} ohne, ${mitF.expectedCost.toFixed(0)} + ${fl.preis} mit` : 'kein Flux gefunden');
+  const kommtAn = (re) => { const x = E.locateItem(eng, mitF, L.alsItem({ ...fluxRing, seltenheit: 'rare', mods: [{ ...kalt1[0], seite: 'prefix' }, { ...rm('suffixes', re, 1), seite: 'suffix' }] })); return x.ok && E.stepFor(eng, mitF, x.key).nodes[0].isGoal; };
+  pruefe('Flux: Fire und Cold zählen als Ziel, Chaos nicht', kommtAn(/Fire Resistance/) && kommtAn(/Cold Resistance/) && !kommtAn(/Chaos Resistance/));
+  // Fire sitzt schon drauf, Cold ist gewünscht: Es fehlt nur noch der Flux. Ist Cold selbst schon drauf, gibt es keinen.
+  const mitFire = { ...fluxRing, seltenheit: 'rare', mods: [{ ...kalt1[0], seite: 'prefix' }, { ...rm('suffixes', /Fire Resistance/, 1), seite: 'suffix' }] };
+  const fl2 = F.fluxFuer(eng, mitFire, kalt1);
+  const zuTief2 = { ...mitFire, mods: mitFire.mods.map((m) => (m.seite === 'suffix' ? { ...m, tier: 5 } : m)) };
+  pruefe('Flux auf eine schon vorhandene andere Resistenz', fl?.nurNoch === false && fl2?.nurNoch === true && F.fluxFuer(eng, zuTief2, kalt1)?.nurNoch === false);
+  pruefe('Flux nicht, wenn die gewünschte schon in schlechter Stufe drauf ist', F.fluxFuer(eng, { ...fluxRing, seltenheit: 'rare', mods: [{ ...rm('suffixes', /Cold Resistance/, 5), seite: 'suffix' }] }, kalt1) === undefined);
+  pruefe('Flux nicht bei zwei Resistenzen', F.fluxFuer(eng, fluxRing, [...kalt1, rm('suffixes', /Fire Resistance/, 1)]) === undefined);
+  }
+
+  }
+
+  if (TEIL === 2) {
   const w = L.waehlbar(eng, l.item, ziele, 'suffix');
   pruefe('Auswahl ohne schon gewählte Familien', w.length > 5 && !w.some((m) => m.id === kaelte.id || m.id === feuer.id), `${w.length} Suffixe`);
-  const handel = JSON.parse(await readFile(join(ORT, 'kern/data/trade/gear-stats.json'), 'utf8'));
   const link = L.handelsLink(eng, handel, l.item, ziele, 'Conquerors of Wraeclast').url;
   const frage = JSON.parse(new URL(link).searchParams.get('q'));
   pruefe('Handelslink sucht drei Mods', frage.query.stats[0].filters.length + frage.query.stats.length - 1 >= 3);
 
   // Suche: deutsch wie englisch, und jede angebotene Basis muss der Leser wiedererkennen.
-  const S = await lade('app/suche.ts');
   const kalt = pools.suffixes.filter((m) => S.passt('kälteres', m.text)).map((m) => m.text);
   pruefe('deutsche Modsuche', kalt.length > 0 && kalt.every((x) => /cold/i.test(x) && /resist/i.test(x)), kalt.join(' | '));
   pruefe('Umschrift und Englisch', S.passt('kaelte', '+#% to Cold Resistance') && S.passt('cold res', '+#% to Cold Resistance') && !S.passt('feuer', '+#% to Cold Resistance'));
-  const alle = S.basen(eng);
   const kaputt = alle.filter((x) => { const y = L.liesItem(eng, S.basisText(x, 82)); return !y.ok || y.item.basis !== x.name || y.item.seltenheit !== 'normal' || y.item.level !== 82; });
   pruefe('jede Basis lässt sich lesen', alle.length > 300 && kaputt.length === 0, `${alle.length} Basen${kaputt.length ? `, ${kaputt.length} nicht: ${kaputt.slice(0, 4).map((x) => `${x.name} (${L.liesItem(eng, S.basisText(x, 82)).fehler ?? 'anders gelesen'})`).join(', ')}` : ''}`);
   const stiefel = alle.filter((x) => S.passt('stiefel', `${x.name} ${x.art}`));
@@ -143,14 +204,10 @@ try {
     pruefe(`Ausgänge lesbar (${was})`, aus.every((x) => x && !/undefined|NaN/.test(x)), `${aus.length} Ausgänge`);
   }
 
+  }
+
+  if (TEIL === 3) {
   // ── Womit anfangen: ein blauer Ring mit zwei Wünschen gegen die weiße Basis ──
-  const W = await lade('app/start.ts');
-  const ringBasis = alle.find((x) => x.art === 'Rings');
-  const ring = L.liesItem(eng, S.basisText(ringBasis, 82)).item;
-  const ringPool = E.listMods(eng.data, ring.baseId);
-  const vom = (seite, muster) => ({ modId: ringPool[seite].find((m) => muster.test(m.text) && m.source === 'normal').id, tier: 3 });
-  const [leben, rfeuer, rkalt] = [vom('prefixes', /maximum Life/), vom('suffixes', /Fire Res/), vom('suffixes', /Cold Res/)];
-  const wunsch3 = [leben, rfeuer, rkalt];
   const rm = loese(ring, wunsch3).m;
   const ab = rm.expectedCost + 1;
   const st = W.starts(rm.holdings, wunsch3, ab);
@@ -174,8 +231,6 @@ try {
   pruefe('Preisliste ergibt den Preis des Crafts', Math.abs(summe3 / ab - 1) < 0.1 && liste3.every((x) => x.summe >= 0), `${summe3.toFixed(1)} gegen ${ab.toFixed(1)}: ${liste3.slice(0, 4).map((x) => `${x.name} ${x.summe.toFixed(1)}`).join(', ')}`);
 
   // ── Schon drauf: ein von Hand beschriebenes Item muss genau so gelesen werden, wie es gewählt wurde ──
-  const H = await lade('app/eigen.ts');
-  const FM = await lade('app/fragen.ts');
   const anders = [];
   let gelesen = 0;
   let zwillinge = 0;
@@ -200,8 +255,6 @@ try {
 
   // Das Beispiel aus dem Gespräch vom 23.12.2026: Ring mit Life und Strength, dazu Rarity und Fire Resistance.
   // Direkt ab Blau wird der Rechner nicht fertig. Die Seite nimmt deshalb den Plan ab Weiß und steigt darin ein.
-  const goldring = L.liesItem(eng, S.basisText(alle.find((x) => x.name === 'Gold Ring'), 82)).item;
-  const vier = [leben, vom('suffixes', /to Strength$/), vom('prefixes', /Rarity of Items/), rfeuer];
   const vierPlan = loese(goldring, vier, 'kurz').m;
   const einstieg = [1, 2, 3].map((n) => E.locateItem(eng, vierPlan, L.alsItem(L.liesItem(eng, H.eigenText(eng, goldring, vier.slice(0, n))).item)));
   const reste = einstieg.map((x) => (x.ok && x.level === undefined ? vierPlan.holdings.find((h) => h.key === x.key)?.cost : undefined));
@@ -219,6 +272,9 @@ try {
   const [beide, keine] = [mitArten({ desecrated: true, fractured: true }), mitArten({ desecrated: false, fractured: false })];
   pruefe('Basissuche: Desecrated und Fractured einzeln schaltbar', ['explicit', 'desecrated', 'fractured'].every((x) => beide.ids.includes(x)) && beide.item === undefined && keine.ids.length >= 2 && keine.ids.every((x) => x === 'explicit') && keine.item === 'false');
 
+  }
+
+  if (TEIL === 4) {
   // ── Fragebogen: jede Art führt zu Basen und Mods, und nichts Unmögliches wird angeboten ──
   const F = await lade('app/fragen.ts');
   const arten = new Set(F.ARTEN.flatMap((x) => x.kategorien));
@@ -271,6 +327,10 @@ try {
   const hebe = runSolve(eng, L.auftrag(eng, schuh.item, [L.zieleAus(schuh.item)[0], { modId: feuer.id, tier: L.startStufe(feuer, 81) }], 1, 'normal')).markov;
   pruefe('Schwacher Mod lässt sich anheben', hebe.expectedCost > 0 && Number.isFinite(hebe.expectedCost) && hebe.nodes.some((n) => n.isGoal), `${hebe.expectedCost?.toFixed(0)} Exalted, zuerst ${hebe.nodes.find((n) => n.isStart)?.action}`);
 
+  }
+
+  if (TEIL === 5) {
+  const vierPlan = loese(goldring, vier, 'kurz').m;
   // ── Aus dem Gespräch vom 23.12.2026: Amulett, zwei Wege, Katalysatoren ──
   const { loese: mitRueckfall } = await lade('app/loesen.ts');
   const K = await lade('app/katalysator.ts');
@@ -302,8 +362,9 @@ try {
   pruefe('Nur eine Seite frei: fremder Suffix nur bei „Präfixe frei“ erlaubt', amZiel(nur.prefix, fremd3) === true && amZiel(nur.suffix, fremd3) === false, [amZiel(nur.prefix, fremd3), amZiel(nur.suffix, fremd3)].join(', '));
   const kr = K.katalysatoren(eng, goldring, [leben, rfeuer, rkalt]).map((k) => k.name).sort().join();
   pruefe('Katalysatoren passend zum Ring, keine auf Stiefeln', kr === "Flesh Catalyst,Tul's Catalyst,Xoph's Catalyst" && K.katalysatoren(eng, l.item, ziele).length === 0 && K.katalysatoren(eng, amulett, vierA)[0].name === 'Adaptive Catalyst', kr);
+  }
 } finally {
   await vite.close();
 }
-console.log(schlecht ? `\n${schlecht} Prüfungen gescheitert.` : '\nAlle Prüfungen bestanden.');
+if (schlecht) console.log(`${schlecht} Prüfungen gescheitert.`);
 process.exit(schlecht ? 1 : 0);

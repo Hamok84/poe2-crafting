@@ -427,6 +427,11 @@ export function actionLabel(data: PatchData, action: McAction): string {
   if (action.currency === 'exalt') {
     const sideLabel = action.side === 'prefix' ? 'Sinistral' : action.side === 'suffix' ? 'Dextral' : null;
     const strengthLabel = action.strength === 'base' ? null : action.strength === 'greater' ? 'Greater' : 'Perfect';
+    if (action.double || action.catalyst) {
+      const teile = [sideLabel, strengthLabel, action.double ? 'Omen of Greater Exaltation' : null,
+        action.catalyst ? `Omen of Catalysing Exaltation, quality:${action.catalyst}` : null].filter((x) => x !== null);
+      return `Exalt (${teile.join(', ')})`;
+    }
     if (sideLabel && strengthLabel) return `Exalt (${sideLabel}, ${strengthLabel})`;
     if (sideLabel) return `Exalt (${sideLabel})`;
     if (strengthLabel) return `Exalt (${strengthLabel})`;
@@ -489,6 +494,12 @@ export function actionLabel(data: PatchData, action: McAction): string {
     return marks.length > 0 ? `${name} · mark ${marks.join(' + ')}, reveal` : name;
   }
   if (action.currency === 'chaos' && action.whittling) return 'Chaos + Omen of Whittling';
+  if (action.currency === 'alchemy') return 'Orb of Alchemy';
+  if (action.currency === 'fracturing') return 'Fracturing Orb';
+  if (action.currency === 'chaos' && (action.strength || action.side)) {
+    return `Chaos (${[action.side === 'prefix' ? 'Sinistral' : action.side === 'suffix' ? 'Dextral' : null,
+      action.strength === 'greater' ? 'Greater' : action.strength === 'perfect' ? 'Perfect' : null].filter((x) => x !== null).join(', ')})`;
+  }
   return 'Chaos';
 }
 

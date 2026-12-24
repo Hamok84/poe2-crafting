@@ -3,10 +3,15 @@
 import type { EngineMarkovResult, EnginePolicyEdge, EnginePolicyNode } from '../kern/src/lib/engineTypes.ts';
 import { changesBetween } from '../kern/src/lib/policyPath.ts';
 import { START_OVER } from '../kern/src/lib/stateWords.ts';
+import { SORTEN } from './katalysator.ts';
 
 export interface Handgriff {
   readonly orb: string;
   readonly omen: readonly string[];
+  /** Was vor dem Schritt aufs Item muss, etwa Qualität. */
+  readonly vorher?: string;
+  /** Der Katalysator, der dafür verbraucht wird, mit seinem Preisschlüssel. */
+  readonly katalysator?: { readonly name: string; readonly schluessel: string };
   /** Was man im Spiel damit macht, in einem Satz. */
   readonly wie: string;
   readonly neuAnfangen?: true;
@@ -52,6 +57,12 @@ export function handgriff(roh: string): Handgriff {
   if (aktion === 'Chaos + Omen of Whittling') {
     return { orb: 'Chaos Orb', omen: ['Omen of Whittling'], wie: 'Tauscht den Mod mit der niedrigsten Stufe aus.' };
   }
+  if (aktion === 'Orb of Alchemy') {
+    return { orb: aktion, omen: [], wie: 'Macht das Item selten und gibt ihm vier neue Mods. Was vorher drauf war, ist weg.' };
+  }
+  if (aktion === 'Fracturing Orb') {
+    return { orb: aktion, omen: [], wie: 'Setzt einen zufälligen Mod für immer fest (fractured). Dafür braucht das Item mindestens vier Mods, einer aus der Desecration zählt nicht mit.' };
+  }
   const m = /^(Transmute|Augment|Regal|Exalt|Annul|Chaos|Desecrate|Perfect Essence)(?: \((.+)\))?$/.exec(aktion);
   if (!m) {
     if (/Essence/.test(aktion)) return { orb: aktion, omen: [], wie: 'Macht das magische Item selten und setzt den festen Mod der Essence.' };
@@ -59,14 +70,26 @@ export function handgriff(roh: string): Handgriff {
   }
   const grund = GRUNDLAGE[m[1]!]!;
   let vorne = '';
+  let vorher: string | undefined;
+  let katalysator: Handgriff['katalysator'];
+  let wie = grund.wie;
   const omen: string[] = [];
   for (const teil of (m[2] ?? '').split(', ').filter(Boolean)) {
     if (teil === 'Sinistral' || teil === 'Dextral') omen.push(`Omen of ${teil} ${grund.omen ?? ''}`.trim());
     else if (teil === 'Ancient') vorne = 'Ancient ';
     else if (STAERKE[teil]) vorne = STAERKE[teil]!;
-    else omen.push(teil);
+    else if (teil.startsWith('quality:')) {
+      const sorte = SORTEN.find(([merkmal]) => merkmal === teil.slice(8))?.[1] ?? 'dem passenden Catalyst';
+      katalysator = { name: sorte, schluessel: `katalysator:${teil.slice(8)}` };
+      vorher = `Erst mit ${sorte} auf 20 % Qualität bringen.`;
+      wie += ' Die Qualität wird dabei verbraucht und macht passende Mods wahrscheinlicher.';
+    } else {
+      omen.push(teil);
+      if (teil === 'Omen of Greater Exaltation') wie = wie.replace('Setzt einen zufälligen Mod auf einen freien Platz.', 'Setzt zwei zufällige Mods auf freie Plätze.');
+    }
   }
-  return { orb: vorne + grund.orb, omen, wie: grund.wie };
+  if (m[1] === 'Chaos' && omen.length > 0) wie = `Nimmt ${omen[0]!.includes('Sinistral') ? 'ein Präfix' : 'ein Suffix'} herunter und setzt einen neuen Mod.`;
+  return { orb: vorne + grund.orb, omen, wie, ...(vorher ? { vorher } : {}), ...(katalysator ? { katalysator } : {}) };
 }
 
 /** Der Name, unter dem man es im Spiel und im Handel findet: Knochen nach Slot, Perfect Essence nach dem gewünschten Mod. */
@@ -129,7 +152,8 @@ export function ausgang(von: EnginePolicyNode, nach: EnginePolicyNode | undefine
   if (nach.fractured && !von.fractured) {
     if (nach.fractured.brick) return 'Ein gewünschter Mod sitzt zu niedrig fest, dann neu anfangen';
     const neu = nach.fractured.mods.filter((m) => !von.present.some((p) => p.text === m));
-    const satz = neu.length ? `${namen(neu)} sitzt fest drauf` : 'Ein Mod, den du nicht brauchst, sitzt fest';
+    // Beim Fracturing Orb war der Mod schon drauf, beim Forgemark kommt er neu.
+    const satz = neu.length ? `${namen(neu)} sitzt fest drauf` : nach.fractured.mods.length ? `${namen(nach.fractured.mods)} sitzt jetzt fest` : 'Ein Mod, den du nicht brauchst, sitzt fest';
     return nach.isGoal ? `Fertig: ${satz}` : satz;
   }
   const w = changesBetween(von, nach, kante);

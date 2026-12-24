@@ -566,7 +566,7 @@ export function currencyActions(
     step: PricedStep, label: string, detail: string, prob: number, reason?: string, extraCost = 0,
   ): void => {
     const row = {
-      currency: step.currency, label, detail, prob, feasible: prob > 0,
+      currency: step.currency as CurrencyAction['currency'], label, detail, prob, feasible: prob > 0,
       // A missing price is not 0: `stepCost` would read it so, and quote a bone-and-omen step at the bone.
       ...(stepIsPriced(sheet, step) ? { cost: stepCost(sheet, step) + extraCost } : {}),
     };

@@ -3,7 +3,7 @@
 import type { Engine } from '../kern/src/lib/engine.ts';
 import type { EngineMarkovResult } from '../kern/src/lib/engineTypes.ts';
 import { tradeUrl } from '../kern/src/lib/tradeLink.ts';
-import { pricesForBase } from '../kern/packages/optimizer/src/cost.ts';
+import { KATALYSATOREN_JE_EXALT, pricesForBase } from '../kern/packages/optimizer/src/cost.ts';
 import { handgriff, orbName, type Handgriff } from './deutsch.ts';
 
 /** Deutsche Wörter, wie man sie tippt, und was im Spiel dafür steht. Längere zuerst, damit „kälteschaden“ ganz trifft. */
@@ -89,7 +89,8 @@ export interface Posten { readonly name: string; readonly anzahl: number; readon
 export function einkauf(eng: Engine, baseId: string, replay: NonNullable<EngineMarkovResult['replay']>, essenzen: readonly string[], basisPreis: number | null): Posten[] {
   const basis = eng.data.bases.get(baseId);
   const kategorie = basis?.category ?? '';
-  const omenPreise = basis ? pricesForBase(eng.prices, basis).omens : {};
+  const preise = basis ? pricesForBase(eng.prices, basis) : eng.prices;
+  const omenPreise = preise.omens;
   const posten = new Map<string, { anzahl: number; summe: number }>();
   const dazu = (name: string, n: number, geld: number): void => {
     const p = posten.get(name) ?? { anzahl: 0, summe: 0 };
@@ -106,6 +107,12 @@ export function einkauf(eng: Engine, baseId: string, replay: NonNullable<EngineM
       const geld = Math.min(rest, n * (omenPreise[o.replaceAll(' ', '')] ?? 0));
       rest -= geld;
       dazu(o, n, geld);
+    }
+    if (h.katalysator) {
+      const n = z.count * KATALYSATOREN_JE_EXALT;
+      const geld = Math.min(rest, n * (preise.currency[h.katalysator.schluessel] ?? 0));
+      rest -= geld;
+      dazu(h.katalysator.name, n, geld);
     }
     dazu(orbName(h, kategorie, essenzen), z.count, rest);
   }

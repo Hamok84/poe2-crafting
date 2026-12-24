@@ -122,10 +122,32 @@ export function solveLattice(p: SolveProblem, l: McLattice, opts: MarkovOptions,
    */
   const forgedInA = new Uint8Array(N);
   if (canRestart) for (let i = 0; i < N; i++) if (forgeSuffixOf(allStates[i]!) !== '') forgedInA[i] = 1;
+  /*
+   * LOKALE ÄNDERUNG gegenüber POE2 HTC (24.12.2026): Phase A läuft als „modified policy iteration“. Ein voller Durchgang
+   * vergleicht alle Handgriffe, danach folgen `FESTE` Durchgänge nur mit dem jeweils besten. Mit den zusätzlichen Methoden
+   * hat ein Zustand so viele Handgriffe, dass der volle Vergleich fast die ganze Rechenzeit war. Fertig ist die Rechnung wie
+   * vorher erst, wenn ein VOLLER Durchgang nichts mehr über `tol` bewegt. Zwischendurch kann V über dem Endwert liegen,
+   * deshalb macht `untergrenze` aus einem abgebrochenen Stand wieder eine echte Untergrenze.
+   */
+  const FESTE = 24;
+  const gewaehlt = new Int32Array(N).fill(-1);
+  const untergrenze = (): void => {
+    let faktor = 1;
+    for (let i = 0; i < N; i++) {
+      if (isGoalIdx[i] === 1 || canReachPushForward[i] !== 1 || !Number.isFinite(V[i]!)) continue;
+      for (const a of compiled[i]!) {
+        if (a.isRestart) continue;
+        const v = valueOf(a);
+        // Kosten sind positiv: Aus V(i) > v folgt, wie weit man alles stauchen muss, bis kein Handgriff mehr darunter liegt.
+        if (Number.isFinite(v) && V[i]! > v) faktor = Math.min(faktor, a.cost / (V[i]! - v + a.cost) || 0);
+      }
+    }
+    if (faktor < 1) for (let i = 0; i < N; i++) if (isGoalIdx[i] !== 1 && Number.isFinite(V[i]!)) V[i] = V[i]! * faktor;
+  };
   const iterate = (withRestart: boolean, pLo: number, pHi: number): boolean => {
     let decades = 0; // log-distance the first sweep had left to travel; see the progress note below
     for (let iter = 0; iter < maxIters; iter++) {
-      if (deadline !== Infinity && iter % DEADLINE_CHECK === 0 && Date.now() > deadline) return false;
+      if (deadline !== Infinity && (!withRestart || iter % DEADLINE_CHECK === 0) && Date.now() > deadline) return false;
       let delta = 0;
       for (let i = 0; i < N; i++) {
         if (isGoalIdx[i] === 1) continue;
@@ -134,12 +156,14 @@ export function solveLattice(p: SolveProblem, l: McLattice, opts: MarkovOptions,
         if (!withRestart && forgedInA[i] === 1) continue;
         const acts = compiled[i]!;
         let best = Infinity;
+        let bestK = -1;
         for (let k = 0; k < acts.length; k++) {
           const a = acts[k]!;
           if (a.isRestart && !withRestart) continue;
           const v = valueOf(a);
-          if (v < best) best = v;
+          if (v < best) { best = v; bestK = k; }
         }
+        gewaehlt[i] = bestK;
         if (!Number.isFinite(best)) continue;
         const prev = V[i]!;
         V[i] = best;
@@ -147,6 +171,20 @@ export function solveLattice(p: SolveProblem, l: McLattice, opts: MarkovOptions,
         if (d > delta) delta = d;
       }
       if (delta <= tol) return true;
+      // Nur in Phase A: Phase B muss von oben absteigen, und das sichert nur der volle Vergleich.
+      if (!withRestart) for (let fest = 0; fest < FESTE; fest++) {
+        let bewegt = 0;
+        for (let i = 0; i < N; i++) {
+          const k = gewaehlt[i]!;
+          if (k < 0 || isGoalIdx[i] === 1) continue;
+          const v = valueOf(compiled[i]![k]!);
+          if (!Number.isFinite(v)) continue;
+          const d = Math.abs(v - V[i]!);
+          V[i] = v;
+          if (d > bewegt) bewegt = d;
+        }
+        if (bewegt <= tol) break;
+      }
       // VI converges geometrically, so "sweeps remaining" is not knowable and counting them against
       // `maxIters` (100k — usually reached in tens, but a long-odds action can exhaust the lot) would peg
       // the bar at zero. What IS monotone is how
@@ -579,6 +617,7 @@ export function solveLattice(p: SolveProblem, l: McLattice, opts: MarkovOptions,
   const seedConverged = iterate(false, 0, canRestart ? 500 : 1000);
   converged = seedConverged;
   bound = seedConverged ? 'exact' : 'lower';
+  if (!seedConverged && !canRestart) untergrenze();
   if (canRestart) {
     // No converged V0 means no proper-policy value to seed from, and an unconverged 0-init V bounds
     // the restart problem in NEITHER direction: it is climbing toward the push-forward optimum, which

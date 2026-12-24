@@ -17,6 +17,9 @@ import { angleichen, eigenText, vonHand } from './eigen.ts';
 import { Drauf } from './Drauf.tsx';
 import { Wegwahl } from './Wegwahl.tsx';
 import { katalysatoren } from './katalysator.ts';
+import { fluxAuftrag, fluxFuer, type Flux } from './flux.ts';
+import { ZUERST_OHNE } from './loesen.ts';
+import { Methoden } from './Methoden.tsx';
 import { basisLink, einkauf, passt, schrittFuer, truhensuche, type Posten } from './suche.ts';
 import {
   alsGenau, alsItem, auftrag, erfuellt, essenzenZu, freiePlaetze, handelsLink, liesItem, modVon, schwach, startStufe, waehlbar, wenigerZiele, zieleAus, zuViel, type Genau,
@@ -26,6 +29,7 @@ import { ausgang, grund, haeufig, handgriff, kosten, orbName, kostenMitGrenze, k
 
 /** `craft`: dieselbe Basis mit denselben Wünschen, egal ob das Item noch weiß ist. */
 interface Plan { readonly signatur: string; readonly craft: string; readonly abWeiss: boolean; readonly markov: EngineMarkovResult; readonly wege: EngineResult; readonly stufe: Stufe; readonly ohneForgemarks: boolean;
+  /** Zum Schluss macht dieser Flux die gewünschte Resistenz. Sein Preis kommt zu den Kosten im Plan dazu. */ readonly flux?: Flux;
   /** Wo der Plan ab Weiß für ein beschriebenes Item beginnt: dort, wo dessen Mods schon drauf sind. */ readonly ab?: string }
 type Lauf = { readonly art: 'ruht' } | { readonly art: 'rechnet'; readonly anteil: number; readonly stufe: Stufe } | { readonly art: 'fehler'; readonly text: string };
 
@@ -131,6 +135,10 @@ export function App() {
   const arbeiter = useRef<Worker | null>(null);
   const wuerfler = useRef<Worker | null>(null);
   const vergleicher = useRef<Worker | null>(null);
+  /** Für welchen Wunsch der andere Weg schon gerechnet wird: Er startet mit der ersten Antwort und kein zweites Mal. */
+  const verglichen = useRef('');
+  const fluxer = useRef<Worker | null>(null);
+  const [mitFlux, setMitFlux] = useState<Plan | null>(null);
   const zuletztGeteilt = useRef('');
 
   useEffect(() => {
@@ -257,6 +265,8 @@ export function App() {
     arbeiter.current = null;
     wuerfler.current?.terminate();
     vergleicher.current?.terminate();
+    verglichen.current = '';
+    fluxer.current?.terminate();
     setZweit(null); setGenau(false); setCraftId(null); wiederOrt.current = null;
     zuletztGeteilt.current = '';
     setText(''); setEntwurf(''); setItem(null); setZiele([]); setGewuenscht(false); setKauf(LEER); setAusgaben([]); setBasisPreis('1');
@@ -396,19 +406,21 @@ export function App() {
   }, [craftId, item, text, ziele, gewuenscht, genau, kauf, ausgaben, basisPreis, ort]);
 
   /** Den fertigen Plan im Hintergrund durchwürfeln: daraus kommen Einkaufsliste und Streuung. */
-  const wuerfeln = useCallback((i: GelesenesItem, z: readonly Ziel[], sig: string, g: Genau) => {
+  const wuerfeln = useCallback((i: GelesenesItem, z: readonly Ziel[], sig: string, g: Genau, flux?: Flux) => {
     if (!eng) return;
     wuerfler.current?.terminate();
     const w = new Worker(new URL('./rechner.worker.ts', import.meta.url), { type: 'module' });
     wuerfler.current = w;
     w.onmessage = (e: MessageEvent<Antwort>) => {
       const a = e.data;
-      if (a.art === 'bereit') { w.postMessage({ ...auftrag(eng, i, z, preis, 'normal', g), playOut: true }); return; }
+      if (a.art === 'bereit') { w.postMessage({ ...(flux ? fluxAuftrag(eng, i, z, flux, preis, 'normal', g) : auftrag(eng, i, z, preis, 'normal', g)), playOut: true }); return; }
       if (a.art === 'fortschritt') return;
       w.terminate();
       if (a.art !== 'fertig' || a.ergebnis.kind === 'method') return;
       const r = a.ergebnis.markov.replay;
-      if (r) setStreuung({ sig, posten: einkauf(eng, i.baseId, r, essenzenZu(eng, i, z), i.seltenheit === 'normal' ? preis : null), prozente: r.costPercentiles });
+      if (!r) return;
+      const posten = einkauf(eng, i.baseId, r, essenzenZu(eng, i, z), i.seltenheit === 'normal' ? preis : null);
+      setStreuung({ sig, posten: flux ? [...posten, { name: flux.name, anzahl: 1, summe: flux.preis }] : posten, prozente: r.costPercentiles.map((p) => p + (flux?.preis ?? 0)) });
     };
   }, [eng, preis]);
 
@@ -433,6 +445,25 @@ export function App() {
     };
   }, [eng, preis]);
 
+  /** Rechnet still denselben Wunsch mit einem Flux am Ende. Angeboten wird er nur, wenn er billiger ist. */
+  const fluxRechnen = useCallback((i: GelesenesItem, z: readonly Ziel[], g: Genau) => {
+    fluxer.current?.terminate();
+    setMitFlux(null);
+    const flux = eng && fluxFuer(eng, i, z);
+    if (!eng || !flux || flux.nurNoch || handgemacht(i)) return;
+    const w = new Worker(new URL('./rechner.worker.ts', import.meta.url), { type: 'module' });
+    fluxer.current = w;
+    w.onmessage = (e: MessageEvent<Antwort>) => {
+      const a = e.data;
+      if (a.art === 'bereit') { w.postMessage(fluxAuftrag(eng, i, z, flux, preis, 'normal', g)); return; }
+      if (a.art === 'fortschritt') return;
+      w.terminate();
+      if (a.art !== 'fertig' || a.ergebnis.kind === 'method' || !a.ergebnis.markov.routes || a.ergebnis.markov.bound === 'lower') return;
+      const r = a.ergebnis;
+      setMitFlux({ flux, signatur: signaturVon(i, z, preis, g), craft: craftVon(i, z, g), abWeiss: i.seltenheit === 'normal', markov: r.markov, wege: r.kind === 'item' ? r.plan : r.result, stufe: 'normal', ohneForgemarks: a.ohneForgemarks });
+    };
+  }, [eng, preis]);
+
   const rechnen = useCallback((stufe: Stufe, direkt = false) => {
     const { item: i, ziele: z, genau: g } = jetzt.current;
     if (!eng || !i) return;
@@ -444,12 +475,13 @@ export function App() {
     const abWeiss = handgemacht(i) && !direkt;
     const von: GelesenesItem = abWeiss ? { ...i, seltenheit: 'normal', mods: [] } : i;
     const sig = signaturVon(i, z, preis, g);
+    const grob = stufe === 'kurz' && z.length >= 3;
     setLauf({ art: 'rechnet', anteil: 0, stufe });
     const fertig = (l: Lauf): void => { w.terminate(); if (arbeiter.current === w) { arbeiter.current = null; setLauf(l); } };
     w.onerror = () => fertig({ art: 'fehler', text: 'Die Rechnung ist abgebrochen.' });
     w.onmessage = (e: MessageEvent<Antwort>) => {
       const a = e.data;
-      if (a.art === 'bereit') { w.postMessage(auftrag(eng, von, z, preis, stufe, g)); return; }
+      if (a.art === 'bereit') { w.postMessage({ ...auftrag(eng, von, z, preis, stufe, g), ...(grob ? { excluded: ZUERST_OHNE } : {}) }); return; }
       if (a.art === 'fortschritt') { setLauf({ art: 'rechnet', anteil: a.anteil, stufe }); return; }
       if (a.art === 'fehler' && abWeiss) { fertig({ art: 'ruht' }); rechnen(stufe, true); return; }
       if (a.art === 'fehler') { fertig({ art: 'fehler', text: grund(a.text) }); return; }
@@ -460,25 +492,29 @@ export function App() {
       const ab = wo?.ok && wo.level === undefined ? wo.key : undefined;
       if (abWeiss && ab === undefined) {
         fertig({ art: 'ruht' });
-        if (stufe === 'kurz' && m.stoppedEarly) rechnen('normal'); else rechnen(stufe, true);
+        if (stufe === 'kurz' && (grob || m.stoppedEarly)) rechnen('normal'); else rechnen(stufe, true);
         return;
       }
       setPlan({ ...(ab === undefined ? {} : { ab }), signatur: sig, craft: craftVon(i, z, g), abWeiss: von.seltenheit === 'normal', markov: m, wege: r.kind === 'item' ? r.plan : r.result, stufe, ohneForgemarks: a.ohneForgemarks });
-      const nochmal = stufe === 'kurz' && (m.stoppedEarly || m.withoutBones || m.bound !== 'exact' || a.ohneForgemarks);
+      const nochmal = stufe === 'kurz' && (grob || m.stoppedEarly || m.withoutBones || m.bound !== 'exact' || a.ohneForgemarks);
       // Ein geöffneter Craft steigt dort wieder ein, wo er stand, sofern der neue Plan den Zustand kennt.
       const w0 = wiederOrt.current;
-      const da = w0?.signatur === sig && m.nodes.some((n) => n.key === w0.ort.at(-1)) ? w0.ort : [];
+      // Wer während der genaueren Rechnung schon weitergetippt hat, bleibt ebenfalls stehen.
+      const bisher = w0?.signatur === sig ? w0.ort : stufe === 'kurz' ? [] : jetzt.current.ort;
+      const da = m.nodes.some((n) => n.key === bisher.at(-1)) ? bisher : [];
       if (!nochmal) wiederOrt.current = null;
       setOrt(da);
       setStart(null);
       fertig({ art: 'ruht' });
+      if (m.routes && verglichen.current !== sig) { verglichen.current = sig; vergleichen2(i, z, !g); }
       if (nochmal) rechnen('normal');
       else {
         if (m.routes && !abWeiss) wuerfeln(i, z, sig, g);
-        vergleichen2(i, z, !g);
+        if (verglichen.current !== sig) { verglichen.current = sig; vergleichen2(i, z, !g); }
+        fluxRechnen(i, z, g);
       }
     };
-  }, [eng, preis, wuerfeln, vergleichen2]);
+  }, [eng, preis, wuerfeln, vergleichen2, fluxRechnen]);
 
   useEffect(() => {
     if (!item || gilt(plan, item, ziele, signatur, genau)) return;
@@ -487,6 +523,8 @@ export function App() {
     setLauf({ art: 'ruht' });
     wuerfler.current?.terminate();
     vergleicher.current?.terminate();
+    verglichen.current = '';
+    fluxer.current?.terminate();
     setPlan(null);
     setZweit(null);
     if (rest === 0) return;
@@ -534,10 +572,10 @@ export function App() {
       setzen={(wert, einheit) => setKauf({ fuer: kaufFuer(item, ziele), wert, einheit, starts: eingaben })} />
   );
   const preisstand = `Marktpreise von poe.ninja, Stand ${basis.asOf ? new Date(basis.asOf).toLocaleDateString('de-DE') : 'unbekannt'}, ${basis.league ?? 'Liga unbekannt'}. Die weiße Basis zählt mit dem Preis, den du eingetragen hast.`;
-  const liste = streuung && streuung.sig === plan?.signatur && offen.length > 0 && !start && <Einkaufsliste gesamt={plan.markov.expectedCost + (plan.abWeiss ? preis : 0)} posten={streuung.posten} streuung={streuung.prozente} kurse={kurse} stand={preisstand} />;
+  const liste = streuung && streuung.sig === plan?.signatur && offen.length > 0 && !start && <Einkaufsliste gesamt={plan.markov.expectedCost + (plan.flux?.preis ?? 0) + (plan.abWeiss ? preis : 0)} posten={streuung.posten} streuung={streuung.prozente} kurse={kurse} stand={preisstand} />;
 
   // Lohnt eine Basis mit fertigen Mods? Der Plan ab Weiß kennt die Restkosten für jede davon schon.
-  const vergleichen = item?.seltenheit === 'normal' && plan?.abWeiss && plan.signatur === signatur && plan.markov.routes && lauf.art === 'ruht' && ort.length === 0 && ziele.length > 1;
+  const vergleichen = item?.seltenheit === 'normal' && plan?.abWeiss && !plan.flux && plan.signatur === signatur && plan.markov.routes && lauf.art === 'ruht' && ort.length === 0 && ziele.length > 1;
   const abWeiss = plan ? plan.markov.expectedCost + preis : 0;
   const startliste = vergleichen ? starts(plan.markov.holdings, ziele, abWeiss) : [];
   const eingaben = item && kauf.fuer === kaufFuer(item, ziele) ? kauf.starts ?? {} : {};
@@ -566,21 +604,45 @@ export function App() {
     const p = [plan, zweit].find((x) => x?.markov.routes && x.signatur === signaturVon(item, ziele, preis, g));
     if (!p) return null;
     const k = p.ab === undefined ? p.markov.expectedCost + (p.abWeiss ? preis : 0) : stepFor(eng, p.markov, p.ab)?.nodes[0]?.expectedCost;
-    return k !== undefined && Number.isFinite(k) ? k : null;
+    return k !== undefined && Number.isFinite(k) ? k + (p.flux?.preis ?? 0) : null;
   };
   const umstellen = (g: Genau): void => {
     if (!item || g === genau) return;
     if (zweit && zweit.signatur === signaturVon(item, ziele, preis, g)) {
-      const alt = plan;
+      const alt = plan?.flux ? mitFlux : plan;
       arbeiter.current?.terminate(); arbeiter.current = null; setLauf({ art: 'ruht' });
       setPlan(zweit);
       setZweit(alt?.markov.routes ? alt : null);
-      if (!handgemacht(item)) wuerfeln(item, ziele, zweit.signatur, g);
+      if (!handgemacht(item)) { wuerfeln(item, ziele, zweit.signatur, g); fluxRechnen(item, ziele, g); }
     }
     setGenau(g);
   };
   const wegwahl = item && offen.length > 0 && ort.length === 0 && !start && frei.prefixes + frei.suffixes > 0 && (
     <Wegwahl genau={genau} setzen={umstellen} guenstig={preisVon(false)} passend={preisVon(genau === false ? true : genau)} frei={frei} kurse={kurse} rechnet={lauf.art === 'rechnet'} />
+  );
+  // Der Flux-Weg lohnt erst, wenn er samt Flux billiger ist.
+  const fluxKosten = mitFlux?.flux && mitFlux.signatur === signatur ? mitFlux.markov.expectedCost + mitFlux.flux.preis : Infinity;
+  const nurFlux = item && ort.length === 0 && offen.length === 1 && zuViel(item, ziele, genau) === 0 ? fluxFuer(eng, item, ziele) : undefined;
+  // Beide Pläne tauschen den Platz, so kommt man mit einem Tipp auch wieder zurück.
+  const fluxTauschen = (): void => {
+    if (!item || !mitFlux) return;
+    setStreuung(null);
+    setPlan(mitFlux);
+    setMitFlux(plan);
+    wuerfeln(item, ziele, mitFlux.signatur, genau, mitFlux.flux);
+    scrollTo(0, 0);
+  };
+  const fluxwahl = nurFlux?.nurNoch && !(plan?.markov.routes && plan.markov.expectedCost < nurFlux.preis) ? (
+    <div className="fluxwahl">
+      <p><b>Es fehlt nur noch {nurFlux.name}, rund {kosten(nurFlux.preis, kurse)}.</b> Er macht aus der anderen Resistenz auf dem Item {nurFlux.art} Resistance. Der Weg darunter ist der ohne Flux.</p>
+    </div>
+  ) : item && plan?.flux && mitFlux && !mitFlux.flux && mitFlux.signatur === signatur && ort.length === 0 && offen.length > 0 ? (
+    <button type="button" className="neben" onClick={fluxTauschen}>Doch ohne {plan.flux.name} craften</button>
+  ) : item && plan?.markov.routes && !plan.flux && mitFlux?.flux && lauf.art === 'ruht' && ort.length === 0 && !start && offen.length > 0 && fluxKosten < plan.markov.expectedCost * 0.97 && (
+    <div className="fluxwahl">
+      <p><b>Mit {mitFlux.flux.name} rund {kosten(plan.markov.expectedCost - fluxKosten, kurse)} billiger.</b> Unterwegs darf Fire, Cold oder Lightning Resistance kommen, zum Schluss macht der Flux {mitFlux.flux.art} daraus. Zusammen rund {kosten(fluxKosten + (mitFlux.abWeiss ? preis : 0), kurse)}.</p>
+      <button type="button" className="neben" onClick={fluxTauschen}>Diesen Weg nehmen</button>
+    </div>
   );
   const kopfzeile = item && (
     <nav className="kopfzeile" aria-label="Zurück und Zurücksetzen">
@@ -627,7 +689,7 @@ export function App() {
         {!item && !meldung && <><h1>Kopier ein Item</h1><p>Maus über das Item, dann <kbd>Strg</kbd> <kbd>Alt</kbd> <kbd>C</kbd>.</p></>}
         {item && (
           <>
-            <section className="schritt" aria-live="polite">{gestartet}{ergebnis}{wegwahl}</section>
+            <section className="schritt" aria-live="polite">{gestartet}{ergebnis}{wegwahl}{fluxwahl}</section>
             {(liste || kaufen || startwahl) && <details className="anderes"><summary>Preis und günstigster Anfang</summary>{startwahl}{liste}{kaufen}</details>}
             {/* Solange nichts gewünscht ist, sind die Wünsche der nächste Handgriff, danach nur noch Beiwerk. */}
             <details className="anderes" key={String(offen.length > 0 || gewuenscht)} open={offen.length === 0 && !gewuenscht}>
@@ -659,6 +721,7 @@ export function App() {
         {zurAusruestung}
         <h2>Oder such eine Basis beim Namen</h2>
         <Basissuche eng={eng} waehlen={annehmen} />
+        <Methoden eng={eng} kurse={kurse} />
         {OEFFENTLICH && <Anleitung beispiel={() => annehmen(BEISPIEL)} />}
         <button className="klein anmerkknopf" onClick={anmerken}>Fehler oder Wunsch anmerken</button>
         {anmerkblatt}
@@ -674,6 +737,7 @@ export function App() {
           {meldung && <p className="warnung" role="alert">{meldung}</p>}
           {gestartet}
           {wegwahl}
+          {fluxwahl}
           {ergebnis}
           {startwahl}
           {liste}
@@ -694,6 +758,7 @@ export function App() {
             </label>
           )}
           {zurAusruestung}
+          <Methoden eng={eng} kurse={kurse} />
           {gespeicherte && <details className="anderes"><summary>Gespeicherte Crafts ({crafts.length})</summary>{gespeicherte}</details>}
           <details className="anderes">
             <summary>Anderes Item einfügen oder Basis suchen</summary>
@@ -915,6 +980,10 @@ function Ergebnis({ eng, item, ziele, genau, offen, hatZiele, gewuenscht, plan, 
   }
 
   const knoten = schritt.nodes[0]!;
+  if (knoten.isGoal && plan.flux && offen > 0) {
+    const f = plan.flux;
+    return <><h1><span className="jetzt">Als Letztes</span> {f.name}</h1><p>Er macht aus der anderen Resistenz {f.art} Resistance. Ist {f.art} in deiner Stufe schon drauf, brauchst du ihn nicht und bist fertig. Sitzen zwei andere Resistenzen drauf, trifft er zufällig eine davon.</p>{gekostet}{veredeln}{ort.length > 0 && <button className="klein" onClick={zurueck}>Einen Schritt zurück</button>}</>;
+  }
   if (knoten.isGoal) {
     return <><h1>Fertig</h1><p>Alle Wünsche sind auf dem Item. Hör hier auf.</p>{gekostet}{veredeln}{ort.length > 0 && <button className="klein" onClick={zurueck}>Einen Schritt zurück</button>}</>;
   }
@@ -936,14 +1005,18 @@ function Ergebnis({ eng, item, ziele, genau, offen, hatZiele, gewuenscht, plan, 
   const jeVersuch = knoten.actionCost ?? (h.neuAnfangen ? preis : 0);
   // Vor dem ersten Orb will man den Plan sehen, mitten im Craft den nächsten Schritt.
   const danachPerfect = h.orb.includes('Regal') && weg.some((s) => s.action.startsWith('Perfect Essence'));
-  const fehlende = sorten.filter((k) => k.mods.some((x) => !item.mods.some((m) => m.modId === x)));
+  const namen = m.nodes.map((n) => n.action ?? '');
+  const geschaetzt = [
+    m.assumedOdds && 'Desecration', namen.some((n) => n.includes('Catalysing')) && 'Omen of Catalysing Exaltation',
+    namen.includes('Fracturing Orb') && 'Fracturing Orb', namen.includes('Orb of Alchemy') && 'Orb of Alchemy',
+  ].filter((x) => x !== false && x !== undefined);
   const ganzerWeg = weg.length > 1 && (
     <details className="ganzerweg" key={String(ort.length === 0)} open={ort.length === 0 && LEISTE === null}>
       <summary>Alle Schritte, wenn es gut läuft ({weg.length})</summary>
       <ol className="weg">
         {weg.map((s, i) => {
           const g = schrittFuer(eng, item.baseId, s.action, s.node.actionCost ?? 0);
-          return <li key={i}><b>{orbName(g, kategorie, essenzen)}{g.omen.length ? ` mit ${g.omen.join(' und ')}` : ''}</b><span>{s.changes.gained.length ? `soll bringen: ${s.changes.gained.map(kurzname).join(' und ')}` : 'macht Platz oder bereitet vor'}</span><em>{prozent(s.advance)}</em></li>;
+          return <li key={i}><b>{orbName(g, kategorie, essenzen)}{g.omen.length || g.katalysator ? ` mit ${[...g.omen, ...(g.katalysator ? [`20 % Qualität (${g.katalysator.name})`] : [])].join(' und ')}` : ''}</b><span>{s.changes.gained.length ? `soll bringen: ${s.changes.gained.map(kurzname).join(' und ')}` : 'macht Platz oder bereitet vor'}</span><em>{prozent(s.advance)}</em></li>;
         })}
       </ol>
       {veredeln}
@@ -953,14 +1026,15 @@ function Ergebnis({ eng, item, ziele, genau, offen, hatZiele, gewuenscht, plan, 
   return (
     <>
       <h1><span className="jetzt">{ort.length ? 'Als Nächstes' : 'Zuerst'}</span> {orb}</h1>
+      {h.vorher && <p className="omen">{h.vorher}</p>}
       {h.omen.length > 0 && <p className="omen">Vorher aktivieren: {h.omen.join(' und ')}</p>}
       <p>{h.wie}{danachPerfect ? ' Den braucht es hier: Die Perfect Essence danach geht nur auf ein seltenes Item, nicht auf ein blaues.' : ''}</p>
       <dl className="zahlen">
         <div><dt>Dieser Schritt</dt><dd>{kosten(jeVersuch, kurse)}</dd></div>
         <div><dt>Bringt dich näher</dt><dd>{haeufig(besser)}</dd></div>
-        <div><dt>Bis fertig im Schnitt</dt><dd>{kostenMitGrenze({ expectedCost: knoten.expectedCost, bound: m.bound }, kurse)}</dd></div>
+        <div><dt>Bis fertig im Schnitt</dt><dd>{kostenMitGrenze({ expectedCost: knoten.expectedCost + (plan.flux?.preis ?? 0), bound: m.bound }, kurse)}</dd></div>
       </dl>
-      {stand(knoten.expectedCost)}
+      {stand(knoten.expectedCost + (plan.flux?.preis ?? 0))}
       {ort.length === 0 && kaufLink && knoten.expectedCost >= (kurse?.divine ?? Infinity) && (
         <p>Das wird teuer. <a href={kaufLink} target="_blank" rel="noreferrer">Sieh vorher nach, was das fertige Item kostet.</a></p>
       )}
@@ -979,10 +1053,10 @@ function Ergebnis({ eng, item, ziele, genau, offen, hatZiele, gewuenscht, plan, 
         })}
       </ul>
       <p className="leise">{h.neuAnfangen ? 'Kopier die neue Basis' : 'Kopier das Item wieder'} mit Strg+Alt+C, oder tipp oben an, was passiert ist.</p>
-      {h.orb.includes('Exalted') && fehlende.length > 0 && <p className="leise">Mit Omen of Catalysing Exaltation verbraucht der Exalted Orb die Qualität und trifft eher einen Mod der passenden Sorte, hier {fehlende.slice(0, 3).map((k) => k.name).join(' oder ')}. In den Zahlen oben steckt das nicht.</p>}
-      {plan.ohneForgemarks && !balken && <p className="leise">Gerechnet ohne Forgemarks, mit ihnen wird die Rechnung nicht fertig. Vielleicht geht es damit noch günstiger.{plan.stufe !== 'lang' && ort.length === 0 && <> <button type="button" className="textknopf" onClick={() => rechnen('lang')}>Mit Forgemarks länger rechnen, bis zu 10 Minuten</button></>}</p>}
+      {plan.ohneForgemarks && !balken && <p className="leise">Gerechnet ohne Forgemarks und Fracturing Orb, mit ihnen wird die Rechnung nicht fertig. Vielleicht geht es damit noch günstiger.{plan.stufe !== 'lang' && ort.length === 0 && <> <button type="button" className="textknopf" onClick={() => rechnen('lang')}>Mit beiden länger rechnen, bis zu 10 Minuten</button></>}</p>}
       {genau && ort.length > 0 && <p className="leise">Weg: genau dein Item, {genau === 'prefix' ? 'freie Präfixe bleiben leer' : genau === 'suffix' ? 'freie Suffixe bleiben leer' : 'freie Plätze bleiben leer'}.</p>}
-      {m.assumedOdds && <p className="leise">Die Chancen bei Desecration sind geschätzt, das Spiel veröffentlicht sie nicht.</p>}
+      {geschaetzt.length > 0 && <p className="leise">Geschätzt sind die Chancen bei {geschaetzt.join(', ')}. Das Spiel veröffentlicht sie nicht.</p>}
+      {plan.flux && <p className="leise">Zum Schluss macht {plan.flux.name} für {kosten(plan.flux.preis, kurse)} aus Fire, Cold oder Lightning die gewünschte Resistenz. Der Preis ist oben mitgezählt.</p>}
       {ort.length > 0 && <button className="klein" onClick={zurueck}>Einen Schritt zurück</button>}
     </>
   );

@@ -13,7 +13,7 @@ const ZIP = join(AUS, 'PoE2-Crafting-Windows.zip');
 
 execFileSync(process.execPath, [join(ORT, 'node_modules/vite/bin/vite.js'), 'build', '--logLevel', 'warn'], { cwd: ORT, stdio: 'inherit' });
 mkdirSync(INHALT, { recursive: true });
-for (const d of ['server.mjs', 'zwischenablage.ps1', 'LICENSE', 'dist', 'kern/data/patches/1.0.0/prices.json']) {
+for (const d of ['server.mjs', 'zwischenablage.ps1', 'LICENSE', 'dist', 'kern/data/patches/1.0.0/prices.json', 'daten/zusatzpreise.json', 'werkzeug/zusatzpreise.mjs']) {
   mkdirSync(dirname(join(INHALT, d)), { recursive: true });
   cpSync(join(ORT, d), join(INHALT, d), { recursive: true });
 }

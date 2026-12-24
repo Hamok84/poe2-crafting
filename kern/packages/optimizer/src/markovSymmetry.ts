@@ -196,6 +196,8 @@ export interface SymmetryContext {
    * without the omen always had.
    */
   readonly whittling?: boolean;
+  /** LOKALE ÄNDERUNG (24.12.2026): Katalysatoren sind im Spiel, dann müssen auch die Merkmale der Mods gleich sein. */
+  readonly merkmale?: boolean;
 }
 
 /**
@@ -267,6 +269,7 @@ export function permutationClasses(
     for (const ids of bossLists) {
       parts.push(ids.filter((id) => excluded(data.mods.get(id)!, occ)).length);
     }
+    if (ctx.merkmale) parts.push(t.mods.map((m) => [...(m.mod.tags ?? [])].sort().join('+')).join('/'));
     if (ctx.whittling) {
       const levels = (d: LevelDist | undefined): string => (d ? d.levels.map((v, k) => `${v}=${d.probs[k]}`).join(',') : '-');
       parts.push(levels(presentLevels(t, level)), levels(blockedLevels(t, level)));

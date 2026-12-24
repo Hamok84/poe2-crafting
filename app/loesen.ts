@@ -3,7 +3,14 @@ import type { Engine } from '../kern/src/lib/engine.ts';
 import { forgemarkMaterialFor } from '../kern/packages/engine/src/probability.ts';
 import { runSolve, type SolveProgress, type SolveRequest, type SolveResult } from '../kern/src/lib/solve.ts';
 
-const FORGEMARKS = ['forgemark', 'forgemark_greater', 'forgemark_perfect'];
+/** Alles, was Mods festsetzt: Jeder feste Mod bekommt im Kern seinen eigenen Satz Zustände. */
+const FORGEMARKS = ['forgemark', 'forgemark_greater', 'forgemark_perfect', 'fracturing'];
+
+/**
+ * Diese Methoden geben jedem Zustand viele zusätzliche Handgriffe. Ab drei Wünschen kommt die erste Antwort deshalb ohne sie,
+ * und die Seite rechnet gleich danach mit allen weiter.
+ */
+export const ZUERST_OHNE = ['OmenofCatalysingExaltation', 'OmenofGreaterExaltation', 'OmenofSinistralErasure', 'OmenofDextralErasure', 'alchemy', 'fracturing', 'chaos_greater', 'chaos_perfect'];
 
 export interface Loesung { readonly ergebnis: SolveResult; /** Gerechnet ohne Forgemarks, weil es mit ihnen nicht fertig wurde. */ readonly ohneForgemarks: boolean }
 

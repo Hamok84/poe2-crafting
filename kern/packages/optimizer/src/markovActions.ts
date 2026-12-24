@@ -15,7 +15,7 @@ import {
 } from '../../engine/src/probability.ts';
 import type { CurrencyPolicy, PricePart, Prices, PricedStep } from './cost.ts';
 import type { Siblings } from './markovSiblings.ts';
-import { ECHOES_OMEN, allowsStep, cheapestEssenceLevel, essenceLevelOf, stepCost, stepIsPriced, stepPriceParts } from './cost.ts';
+import { ECHOES_OMEN, allowsStep, katalysatorKey, cheapestEssenceLevel, essenceLevelOf, stepCost, stepIsPriced, stepPriceParts } from './cost.ts';
 import type { Dist, FlagCode, McRarity, McState, McTarget, SideIndex, StateEncoder } from './markovState.ts';
 import type { RemovalOdds, WhittlingChoice } from './markovWhittling.ts';
 import { ceilingChoices, createWhittling } from './markovWhittling.ts';
@@ -29,7 +29,14 @@ export type ExaltStrength = 'base' | 'greater' | 'perfect';
 
 /** Every currency+omen the MDP can play. Exalts fan out over {side} × {strength}. */
 export type McAction =
-  | { readonly currency: 'exalt'; readonly strength: ExaltStrength; readonly side?: 'prefix' | 'suffix' }
+  // LOKALE ÄNDERUNG gegenüber POE2 HTC (24.12.2026): `double` = Omen of Greater Exaltation, `catalyst` = Omen of
+  // Catalysing Exaltation mit dem Merkmal der Qualität; Chaos mit Stärke und Erasure-Seite; Alchemy; Fracturing Orb.
+  | {
+    readonly currency: 'exalt'; readonly strength: ExaltStrength; readonly side?: 'prefix' | 'suffix';
+    readonly double?: true; readonly catalyst?: string;
+  }
+  | { readonly currency: 'alchemy' }
+  | { readonly currency: 'fracturing' }
   // `light` = Omen of Light: removes the item's desecrated mod outright (P=1) instead of rolling the
   // uniform 1/N. Mutually exclusive with a side omen — Light already names its target exactly.
   | { readonly currency: 'annul'; readonly side?: 'prefix' | 'suffix'; readonly light?: true }
@@ -37,7 +44,10 @@ export type McAction =
   // average over levels the state does not hold (markovWhittling.ts). `named` is the measurement-only
   // stand-in of `whittling: 'ceiling'` — the player names the removal (`WhittlingChoice`) — which no app
   // solve offers and the replay declines.
-  | { readonly currency: 'chaos'; readonly whittling?: true; readonly named?: WhittlingChoice }
+  | {
+    readonly currency: 'chaos'; readonly whittling?: true; readonly named?: WhittlingChoice;
+    readonly strength?: 'greater' | 'perfect'; readonly side?: 'prefix' | 'suffix';
+  }
   // A Desecration. WITH a boss omen it draws from that boss's desecrated pool (count-uniform);
   // unconstrained it draws across both sides, and a Sinistral/Dextral Necromancy omen (`side`)
   // restricts it to one, shrinking the pool. WITHOUT a boss omen (`boss` absent) it draws by weight
@@ -138,7 +148,9 @@ export function pricedStepOf(action: McAction): PricedStep {
     side === 'prefix' ? 'sinistral' : side === 'suffix' ? 'dextral' : undefined;
   switch (action.currency) {
     case 'exalt':
-      return { currency: 'exalt', tier: action.strength, ...(action.side ? { constrainTo: action.side } : {}) };
+      return { currency: 'exalt', tier: action.strength, ...(action.side ? { constrainTo: action.side } : {}),
+        ...(action.double ? { double: true as const } : {}), ...(action.catalyst ? { catalyst: action.catalyst } : {}) };
+    case 'alchemy': case 'fracturing': return { currency: action.currency };
     case 'annul': {
       // Light names its target outright, so it is never combined with a side omen (see McAction).
       const omen = action.light ? 'light' : asOmen(action.side);
@@ -175,7 +187,11 @@ export function pricedStepOf(action: McAction): PricedStep {
       return { currency: action.currency, tier: action.strength };
     case 'chaos':
       // Both the omen and its stand-in are priced as the omen: Chaos Orb + Omen of Whittling.
-      return action.whittling ? { currency: 'chaos', omen: 'whittling' } : { currency: 'chaos' };
+      if (action.whittling) return { currency: 'chaos', omen: 'whittling' };
+      return {
+        currency: 'chaos', ...(action.strength ? { tier: action.strength } : {}),
+        ...(action.side ? { omen: action.side === 'prefix' ? 'sinistral' as const : 'dextral' as const } : {}),
+      };
     default:
       return { currency: 'chaos' };
   }
@@ -228,6 +244,29 @@ const strengthPriceKey = (s: ExaltStrength): string => s === 'base' ? 'exalt' : 
 /** The price key for any add currency at a strength — `regal_greater`, `transmute_perfect`, … */
 const addPriceKey = (c: 'transmute' | 'augment' | 'regal' | 'exalt', s: ExaltStrength): string =>
   s === 'base' ? c : `${c}_${s}`;
+
+/** Mindest-Modlevel der Chaos Orbs, poe2db.tw/us/Stackable_Currency (24.12.2026). */
+export const CHAOS_FLOOR: Record<ExaltStrength, number> = { base: 0, greater: 35, perfect: 50 };
+
+/**
+ * Omen of Catalysing Exaltation bei 20 % Qualität: so viel schwerer wiegen Mods des passenden Merkmals.
+ * GESCHÄTZT aus Versuchen der Community (1 + 0,2 je Prozent), das Spiel nennt keine Zahl. Quelle in daten/methoden.json.
+ */
+export const QUALITAET_FAKTOR = 5;
+const verstaerkte = new WeakMap<PatchData, Map<string, PatchData>>();
+/** Dieselben Spieldaten, nur wiegen die Mods mit diesem Merkmal schwerer. */
+export function mitQualitaet(data: PatchData, merkmal: string): PatchData {
+  const da = verstaerkte.get(data) ?? new Map<string, PatchData>();
+  verstaerkte.set(data, da);
+  let d = da.get(merkmal);
+  if (!d) {
+    const mods = new Map([...data.mods].map(([id, m]) => [id, m.source === 'normal' && m.tags?.includes(merkmal)
+      ? { ...m, tiers: m.tiers.map((t) => ({ ...t, weight: t.weight * QUALITAET_FAKTOR })) } : m] as const));
+    d = { ...data, mods };
+    da.set(merkmal, d);
+  }
+  return d;
+}
 
 /** Everything the distribution builders close over — resolved once per solve. */
 export interface ActionSpaceParams {
@@ -311,7 +350,7 @@ export interface ActionSpaceParams {
 export function createActionSpace(params: ActionSpaceParams): {
   actionsOf: (s: McState) => ActionDef[];
   /** One weighted add at `floor`, both sides — the draw a Forgemark reveal repeats (markovForgemark.ts). */
-  addOutcomes: (s: McState, floor: number) => Dist;
+  addOutcomes: (s: McState, floor: number, constrainTo?: 'prefix' | 'suffix') => Dist;
 } {
   const {
     data, prices, level, pools, list, side, desecratable, policy, bossTargetable, restart,
@@ -415,7 +454,7 @@ export function createActionSpace(params: ActionSpaceParams): {
     return mean;
   };
 
-  const addOutcomes = (
+  const rechneZugang = (
     s: McState, floor: number, constrainTo?: 'prefix' | 'suffix',
     /** Rarity the item ends at. Same as it started for an Exalt/Augment; 'magic' for a Transmute,
      *  'rare' for a Regal — those two convert as they add, which is also what opens the extra slots. */
@@ -470,6 +509,15 @@ export function createActionSpace(params: ActionSpaceParams): {
     if (junkPref > 0) addTo(out, encodeState(s.present, s.blocked, s.jp + 1, s.js, s.flagged, into), junkPref / grand);
     if (junkSuf > 0) addTo(out, encodeState(s.present, s.blocked, s.jp, s.js + 1, s.flagged, into), junkSuf / grand);
     return out;
+  };
+  // LOKALE ÄNDERUNG gegenüber POE2 HTC (24.12.2026): Chaos und doppelter Exalt fragen denselben Zugang aus vielen Zuständen
+  // ab. Er hängt nur von diesen Angaben ab, und niemand verändert die Verteilung, also wird sie einmal gerechnet.
+  const zugaenge = new Map<string, Dist>();
+  const addOutcomes = (s: McState, floor: number, constrainTo?: 'prefix' | 'suffix', into: McRarity = s.rarity): Dist => {
+    const schluessel = `${s.present}:${s.blocked}:${s.jp}:${s.js}:${s.flagged}:${s.rarity}:${floor}:${constrainTo ?? ''}:${into}`;
+    let d = zugaenge.get(schluessel);
+    if (d === undefined) zugaenge.set(schluessel, d = rechneZugang(s, floor, constrainTo, into));
+    return d;
   };
 
   /**
@@ -573,19 +621,84 @@ export function createActionSpace(params: ActionSpaceParams): {
     return out;
   };
 
-  /** Chaos = remove one uniformly-random mod, then add one weighted mod (base strength) on the freed item. */
-  const chaosOutcomes = (s: McState): Dist => addAfter(removeOutcomes(s));
-  /** The add half of a Chaos, after whichever removal: one weighted mod at base strength on each mid-state. */
-  const addAfter = (removals: Dist): Dist => {
+  /** Chaos = remove one uniformly-random mod, then add one weighted mod on the freed item. */
+  const chaosOutcomes = (s: McState, floor = 0, constrainTo?: 'prefix' | 'suffix'): Dist => addAfter(removeOutcomes(s, constrainTo), floor);
+  const nachherVon = new Map<string, Dist>();
+  const nachher = (k: Parameters<typeof decodeState>[0], floor: number): Dist => {
+    const schluessel = `${k}|${floor}`;
+    let d = nachherVon.get(schluessel);
+    if (d === undefined) nachherVon.set(schluessel, d = addOutcomes(decodeState(k), floor));
+    return d;
+  };
+  /** The add half of a Chaos, after whichever removal: one weighted mod on each mid-state. */
+  const addAfter = (removals: Dist, floor = 0): Dist => {
     const out: Dist = new Map();
     for (const [midKey, pRem] of removals) {
-      const mid = decodeState(midKey);
-      const adds = addOutcomes(mid, 0);
+      const adds = nachher(midKey, floor);
       if (adds.size === 0) { addTo(out, midKey, pRem); continue; } // no add possible → just the removal
       for (const [toKey, pAdd] of adds) addTo(out, toKey, pRem * pAdd);
     }
     return out;
   };
+
+  // ── Omen of Greater Exaltation, Omen of Catalysing Exaltation, Orb of Alchemy ──
+  type Zugang = (s: McState, floor: number, constrainTo?: 'prefix' | 'suffix') => Dist;
+  const zweiteZugaenge = new Map<Zugang, Map<string, Dist>>();
+  /** Zwei Mods nacheinander. Kommt kein zweiter mehr, bleibt es bei einem. */
+  const zweimal = (zugang: Zugang, s: McState, floor: number, constrainTo?: 'prefix' | 'suffix'): Dist => {
+    const out: Dist = new Map();
+    let merk = zweiteZugaenge.get(zugang);
+    if (merk === undefined) zweiteZugaenge.set(zugang, merk = new Map());
+    const art = `|${floor}|${constrainTo ?? ''}`;
+    for (const [k1, p1] of zugang(s, floor, constrainTo)) {
+      let zweite = merk.get(k1 + art);
+      if (zweite === undefined) merk.set(k1 + art, zweite = zugang(decodeState(k1), floor, constrainTo));
+      if (zweite.size === 0) addTo(out, k1, p1);
+      for (const [k2, p2] of zweite) addTo(out, k2, p1 * p2);
+    }
+    return out;
+  };
+  /** Je Merkmal, das ein gewünschter Mod trägt und dessen Katalysator einen Preis hat: der Zugang mit 20 % Qualität. */
+  const mitKatalysator: { merkmal: string; traegt: number; zugang: Zugang }[] = [];
+  if (omenOk('OmenofCatalysingExaltation')) {
+    const merkmale = new Set(list.flatMap((t) => (t.obstacle || !rollable(t) ? [] : t.mods.flatMap((m) => m.mod.tags ?? []))));
+    for (const merkmal of merkmale) {
+      const schluessel = katalysatorKey(merkmal);
+      if (prices.currency[schluessel] === undefined || !notExcluded(schluessel)) continue;
+      const stark = mitQualitaet(data, merkmal);
+      const neu = <M extends { readonly id: string }>(m: M): M => (stark.mods.get(m.id) as unknown as M | undefined) ?? m;
+      const { currency: { ...currency }, omens: { OmenofCatalysingExaltation: _, ...omens } } = prices;
+      const raum = createActionSpace({
+        ...params, data: stark, prices: { ...prices, currency, omens },
+        list: list.map((t) => ({ ...t, mods: t.mods.map((m) => ({ ...m, mod: neu(m.mod) })) })),
+        ...(params.siblings ? { siblings: { sameSide: sameSide.map((l) => l.map(neu)), blocks } } : {}),
+      });
+      const traegt = list.reduce((b, t, i) => (!t.obstacle && rollable(t) && t.mods.some((m) => m.mod.tags?.includes(merkmal)) ? b | bit(i) : b), 0);
+      mitKatalysator.push({ merkmal, traegt, zugang: raum.addOutcomes });
+    }
+  }
+  // Mit Katalysatoren kostet ein Versuch ein Vielfaches des Orbs. Liegt jede gewünschte Stufe über dem Mindestlevel des
+  // Greater Exalted Orb, trifft der besser, und sein Aufpreis fällt nicht ins Gewicht. Der einfache wird dann nicht angeboten.
+  const greaterStattBase = strengths.includes('greater')
+    && prices.currency['exalt_greater']! - (prices.currency['exalt'] ?? 0) < 0.5 * (prices.omens['OmenofCatalysingExaltation'] ?? 0)
+    && list.every((t) => t.obstacle || t.mods.every((m) => (m.mod.tiers[m.minIndex]?.ilvl ?? 0) >= CURRENCY_FLOOR.exalt.greater));
+  const frei = (s: McState, sd?: 'prefix' | 'suffix'): number =>
+    (sd === 'suffix' ? 0 : limits.prefixes - prefUsed(s, side)) + (sd === 'prefix' ? 0 : limits.suffixes - sufUsed(s, side));
+  /** Vier Mods auf ein leeres seltenes Item, nacheinander nach Gewicht. Was vorher drauf war, ist weg. Immer dieselbe Verteilung. */
+  let alchemie: Dist | undefined;
+  const alchemyOutcomes = (): Dist => {
+    if (alchemie) return alchemie;
+    let stand: Dist = new Map([[encodeState(0, 0, 0, 0, FLAG_NONE, 'rare'), 1]]);
+    for (let i = 0; i < 4; i++) {
+      const naechster: Dist = new Map();
+      for (const [k, p] of stand) for (const [k2, p2] of addOutcomes(decodeState(k), 0)) addTo(naechster, k2, p * p2);
+      stand = naechster;
+    }
+    alchemie = stand;
+    return stand;
+  };
+  // Was Alchemy mit einem festgesetzten Mod macht, ist nicht belegt. Dann wird der Schritt nicht angeboten.
+  const alchemyGeht = fixedJunk.prefix + fixedJunk.suffix === 0 && !list.some((t) => t.fractured);
 
   // ── Desecration ────────────────────────────────────────────────────────────────────────────────
   // A boss omen draws COUNT-uniformly from that boss's desecrated pool (weights are ignored — see
@@ -958,9 +1071,14 @@ export function createActionSpace(params: ActionSpaceParams): {
    * The reroll is in it too: an Echoes-omened offer shares its plain twin's draw exactly and is worth
    * more, so should the two ever be offered side by side they are different moves.
    */
+  const unterschriften = new WeakMap<Dist, string>();
+  const unterschrift = (dist: Dist): string => {
+    let u = unterschriften.get(dist);
+    if (u === undefined) unterschriften.set(dist, u = [...dist].map(([k, p]) => `${k}=${p}`).sort().join(';'));
+    return u;
+  };
   const signatureOf = (action: McAction, dist: Dist, offer: number, reroll: boolean): string =>
-    `${action.currency === 'restart'}|${offer}|${reroll ? 1 : 0}|`
-    + [...dist].map(([k, p]) => `${k}=${p}`).sort().join(';');
+    `${action.currency === 'restart'}|${offer}|${reroll ? 1 : 0}|${unterschrift(dist)}`;
 
   // The one place an action enters the space, so the one place exclusion has to hold. The `*Ok` gates
   // below also consult the policy, but only to avoid building distributions that would be thrown away
@@ -1028,6 +1146,7 @@ export function createActionSpace(params: ActionSpaceParams): {
         push({ currency: 'essence', target: e.target, tierIndex: e.tierIndex, level: e.level },
           essenceOutcomes(s, e.i, e.tierIndex));
       }
+      if (alchemyGeht && prices.currency['alchemy'] !== undefined && notExcluded('alchemy')) push({ currency: 'alchemy' }, alchemyOutcomes());
       // An Annulment works on a Magic item too. It is nearly always the wrong move there — 158.7ex to
       // undo a 0.18ex Transmute — but the policy should reach that conclusion from the prices rather
       // than from the action being hidden.
@@ -1043,8 +1162,25 @@ export function createActionSpace(params: ActionSpaceParams): {
     if (dextralExaltOk) exaltSides.push('suffix');
     for (const constrainTo of exaltSides) {
       for (const strength of strengths) {
-        push({ currency: 'exalt', strength, ...(constrainTo ? { side: constrainTo } : {}) },
-          addOutcomes(s, CURRENCY_FLOOR.exalt[strength], constrainTo));
+        const floor = CURRENCY_FLOOR.exalt[strength];
+        const seite = constrainTo ? { side: constrainTo } : {};
+        push({ currency: 'exalt', strength, ...seite }, addOutcomes(s, floor, constrainTo));
+        const varianten: { zugang: Zugang; mehr: { catalyst?: string } }[] = [{ zugang: addOutcomes, mehr: {} }];
+        for (const k of mitKatalysator) {
+          if ((k.traegt & ~s.present & ~s.blocked) === 0) continue;
+          if (strength === 'base' && greaterStattBase) continue;
+          varianten.push({ zugang: k.zugang, mehr: { catalyst: k.merkmal } });
+          push({ currency: 'exalt', strength, ...seite, catalyst: k.merkmal }, k.zugang(s, floor, constrainTo));
+        }
+        // Zwei auf einmal lohnt nur, wenn das Omen billiger ist als ein zweiter solcher Schritt: den kann man
+        // nach dem ersten Ergebnis noch anders wählen, er ist also nie schlechter.
+        if (omenOk('OmenofGreaterExaltation') && frei(s, constrainTo) >= 2) {
+          for (const { zugang, mehr } of varianten) {
+            const einzeln: McAction = { currency: 'exalt', strength, ...seite, ...mehr };
+            if (prices.omens['OmenofGreaterExaltation']! >= actionCostOf(prices, einzeln)) continue;
+            push({ ...einzeln, double: true }, zweimal(zugang, s, floor, constrainTo));
+          }
+        }
       }
     }
     for (const constrainTo of [undefined, 'prefix', 'suffix'] as const) {
@@ -1052,6 +1188,14 @@ export function createActionSpace(params: ActionSpaceParams): {
     }
     if (lightOk) push({ currency: 'annul', light: true }, lightOutcomes(s));
     push({ currency: 'chaos' }, chaosOutcomes(s));
+    for (const strength of ['base', 'greater', 'perfect'] as const) {
+      for (const sd of [undefined, 'prefix', 'suffix'] as const) {
+        if (strength === 'base' && !sd) continue;
+        if (strength !== 'base' && (prices.currency[`chaos_${strength}`] === undefined || !notExcluded(`chaos_${strength}`))) continue;
+        if (sd && !omenOk(sd === 'prefix' ? 'OmenofSinistralErasure' : 'OmenofDextralErasure')) continue;
+        push({ currency: 'chaos', ...(strength === 'base' ? {} : { strength }), ...(sd ? { side: sd } : {}) }, chaosOutcomes(s, CHAOS_FLOOR[strength], sd));
+      }
+    }
     if (whittling) push({ currency: 'chaos', whittling: true }, whittleOutcomes(s));
     else if (whittlingOk && whittlingMode === 'ceiling') {
       // The CEILING (TODO 12b): the removal the player names, then a Chaos's add — see `ceilingChoices`.
@@ -1120,5 +1264,5 @@ export function createActionSpace(params: ActionSpaceParams): {
     return acts;
   };
 
-  return { actionsOf, addOutcomes: (s, floor) => addOutcomes(s, floor, undefined, s.rarity) };
+  return { actionsOf, addOutcomes: (s, floor, constrainTo) => addOutcomes(s, floor, constrainTo, s.rarity) };
 }

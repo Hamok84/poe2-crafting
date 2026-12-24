@@ -84,9 +84,9 @@ export interface LadderMove {
 /** Which currencies the ladder plays today: Exalts (any strength, side omen), Annulments (side omen), plain Chaos. */
 export function ladderPlays(def: ActionDef): boolean {
   const a = def.action;
-  if (a.currency === 'exalt') return true;
+  if (a.currency === 'exalt') return !a.double && !a.catalyst;
   if (a.currency === 'annul') return a.light !== true;
-  if (a.currency === 'chaos') return a.whittling !== true && a.named === undefined;
+  if (a.currency === 'chaos') return a.whittling !== true && a.named === undefined && !a.strength && !a.side;
   return false;
 }
 

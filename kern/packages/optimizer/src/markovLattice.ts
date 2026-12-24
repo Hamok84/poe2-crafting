@@ -38,7 +38,7 @@ export interface CompiledAction {
 export function buildLattice(p: McProblem, opts: MarkovOptions, fail: Refuse) {
   const {
     data, start, prices, level, limits, spare, pools, list, n, slotMasks, siblings, desecratedBit, conflicts, side,
-    fillCostOf, encode, onlyCanonical, restartKey, desecratable, forgemarkGrades, exaltPrice, remover,
+    fillCostOf, encode, onlyCanonical, restartKey, desecratable, forgemarkGrades, fracturing, exaltPrice, remover,
   } = p;
   const spaceParams = {
     data, prices, level, pools, list, side, desecratable, limits, siblings,
@@ -55,8 +55,8 @@ export function buildLattice(p: McProblem, opts: MarkovOptions, fail: Refuse) {
   const { actionsOf } = createActionSpace({ ...spaceParams, encode });
   // Built only where a Forgemark is in play, so every other craft keeps its lattice to the state.
   const material = forgemarkMaterialFor(start.base.category);
-  const forge = forgemarkGrades.length === 0 || material === undefined ? undefined
-    : createForgemark({ ...spaceParams, grades: forgemarkGrades, material,
+  const forge = !fracturing && (forgemarkGrades.length === 0 || material === undefined) ? undefined
+    : createForgemark({ ...spaceParams, grades: material === undefined ? [] : forgemarkGrades, material: material ?? 'iron',
       twoMarks: loopSides(remover, opts.fullSideRules, spare, list) });
 
   // Only enumerate the rarities the craft can actually occupy. A from-item craft is Rare throughout,
@@ -122,7 +122,7 @@ export function buildLattice(p: McProblem, opts: MarkovOptions, fail: Refuse) {
     const key = allStates[i]!;
     if (goalKeys.has(key)) { actionCache.set(key, []); continue; }
     const s = decodeState(key);
-    actionCache.set(key, forge ? [...actionsOf(s), ...forge.forgemarkActions(s)] : actionsOf(s));
+    actionCache.set(key, forge ? [...actionsOf(s), ...forge.forgemarkActions(s), ...(fracturing ? forge.fractureActions(s) : [])] : actionsOf(s));
     if (report && i % PROGRESS_STRIDE === 0) report({ phase: 'actions', done: i, total: unforgedCount });
   }
   if (forge) {
@@ -133,7 +133,7 @@ export function buildLattice(p: McProblem, opts: MarkovOptions, fail: Refuse) {
     let brick = false;
     for (let i = 0; i < unforgedCount; i++) {
       for (const def of actionCache.get(allStates[i]!)!) {
-        if (def.action.currency !== 'forgemark') continue;
+        if (def.action.currency !== 'forgemark' && def.action.currency !== 'fracturing') continue;
         for (const k of def.dist.keys()) {
           const t = decodeState(k).forge!;
           if (t.fp < 0) brick = true;

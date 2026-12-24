@@ -16,8 +16,12 @@ function preise(oeffentlich: boolean): Plugin {
   const id = '\0preise-adresse';
   const code = oeffentlich
     ? `const frisch = ${JSON.stringify(QUELLE)};
-const gut = await fetch(frisch, { signal: AbortSignal.timeout(6000) }).then((r) => (r.ok ? r.json() : null)).then((p) => p?.patch === '1.0.0' && Object.keys(p.prices ?? {}).length > 15).catch(() => false);
-export default gut ? frisch : import.meta.env.BASE_URL + 'preise.json';`
+const lies = (a) => fetch(a, { signal: AbortSignal.timeout(6000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+const ort = import.meta.env.BASE_URL;
+const [neu, zusatz] = await Promise.all([lies(frisch), lies(ort + 'zusatzpreise.json')]);
+const liste = neu?.patch === '1.0.0' && Object.keys(neu.prices ?? {}).length > 15 ? neu : await lies(ort + 'preise.json');
+const ganz = zusatz && zusatz.liga === liste.league ? { ...liste, prices: { ...zusatz.prices, ...liste.prices }, omens: { ...zusatz.omens, ...liste.omens } } : liste;
+export default URL.createObjectURL(new Blob([JSON.stringify(ganz)], { type: 'application/json' }));`
     : 'export default "/preise.json"';
   return {
     name: 'preise-adresse',
@@ -25,7 +29,9 @@ export default gut ? frisch : import.meta.env.BASE_URL + 'preise.json';`
     resolveId: (quelle) => (/(@shipped|patches\/1\.0\.0)\/prices\.json\?url$/.test(quelle.replaceAll('\\', '/')) ? id : null),
     load: (geladen) => (geladen === id ? code : null),
     generateBundle() {
-      if (oeffentlich) this.emitFile({ type: 'asset', fileName: 'preise.json', source: readFileSync(resolve(patch, 'prices.json')) });
+      if (!oeffentlich) return;
+      this.emitFile({ type: 'asset', fileName: 'preise.json', source: readFileSync(resolve(patch, 'prices.json')) });
+      this.emitFile({ type: 'asset', fileName: 'zusatzpreise.json', source: readFileSync(resolve(import.meta.dirname, 'daten/zusatzpreise.json')) });
     },
   };
 }

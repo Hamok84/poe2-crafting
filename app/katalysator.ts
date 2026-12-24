@@ -3,7 +3,7 @@
 import type { Engine } from '../kern/src/lib/engine.ts';
 import type { GelesenesItem, Ziel } from './logik.ts';
 
-const SORTEN: readonly (readonly [string, string])[] = [
+export const SORTEN: readonly (readonly [string, string])[] = [
   ['life', 'Flesh Catalyst'], ['mana', 'Neural Catalyst'], ['defences', 'Carapace Catalyst'], ['physical', "Uul-Netol's Catalyst"],
   ['fire', "Xoph's Catalyst"], ['cold', "Tul's Catalyst"], ['lightning', "Esh's Catalyst"], ['chaos', "Chayula's Catalyst"],
   ['attack', 'Reaver Catalyst'], ['caster', 'Sibilant Catalyst'], ['speed', 'Skittering Catalyst'], ['attribute', 'Adaptive Catalyst'], ['minion', 'Necrotic Catalyst'],

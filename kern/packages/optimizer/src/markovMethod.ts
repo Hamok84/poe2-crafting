@@ -242,7 +242,7 @@ export function ruleFor(method: Method, st: McState, f: MethodFrame): { rule: Ru
 /** One spelling per move, whatever order its fields were written in. */
 export function actionId(a: McAction): string {
   const x = a as Partial<Record<string, unknown>>;
-  return ['currency', 'strength', 'side', 'light', 'whittling', 'boss', 'ancient', 'echoes', 'target', 'tierIndex']
+  return ['currency', 'strength', 'side', 'light', 'whittling', 'boss', 'ancient', 'echoes', 'target', 'tierIndex', 'double', 'catalyst']
     .map((k) => (x[k] === undefined ? '' : JSON.stringify(x[k]))).join('|');
 }
 
@@ -744,7 +744,9 @@ export function specOf(t: Pick<RouteTable, 'positions' | 'slotMasks'>, a: McActi
   };
   switch (a.currency) {
     case 'restart': return { currency: 'restart' };
-    case 'chaos': return a.whittling ? undefined : { currency: 'chaos' };
+    case 'chaos': return a.whittling || a.strength || a.side ? undefined : { currency: 'chaos' };
+    case 'exalt': return a.double || a.catalyst ? undefined : { currency: 'exalt', strength: a.strength, ...(a.side ? { side: a.side } : {}) };
+    case 'alchemy': case 'fracturing': return undefined;
     case 'forgemark': return undefined; // no rule names a Forgemark yet (v1)
     case 'essence': { const slot = slotOfMod(a.target); return slot < 0 ? undefined : { currency: 'essence', slot }; }
     case 'perfect-essence': {

@@ -43,6 +43,8 @@ Auf der Seite gibt es den Knopf „Fehler oder Wunsch anmerken“. Er stellt ein
 - Eingesetzte Runen, die Regeln ändern, werden nicht mitgerechnet.
 - Die Chancen bei Desecration sind geschätzt, das Spiel veröffentlicht sie nicht.
 - Moddaten vom Patch 1.0.0.
+- Geschätzt sind auch Omen of Catalysing Exaltation (Faktor 5 bei 20 % Qualität, 20 Katalysatoren je Versuch), Fracturing Orb (jeder Mod gleich wahrscheinlich) und Orb of Alchemy.
+- Nicht gerechnet werden Methoden ohne bekannte Chancen oder Preise, etwa Vaal Orb und Umschmieden. Die Seite listet unter „Welche Methoden gerechnet werden“ alle auf, mit Quelle.
 
 ## Windows-Version, mit automatischem Einlesen
 
@@ -60,7 +62,7 @@ Danach http://127.0.0.1:8830/ öffnen. Das Programm liest die Zwischenablage nur
 
 ## Herkunft und Lizenz
 
-Der Rechenkern und die Spieldaten im Ordner `kern/` stammen aus [POE2 HTC](https://github.com/Dboire9/POE2_HTC) von Dboire9, Stand `aaad334` vom 22.12.2026. Geändert ist eine Zeile in `kern/packages/optimizer/src/markovLattice.ts` (23.12.2026, dort markiert), damit Amulette mit Perfect Essence für Attribute einen Weg finden. Oberfläche, Tests, Besucherzählung und Fehlermeldedienst sind weggelassen. Die deutsche Oberfläche in `app/` ist neu, vom 22.12.2026, gebaut mit Claude Code. Die Preise kommen von poe.ninja über POE2 HTC. Grundwerte und Mindeststufen der Basen in `app/grundwerte.json` sind aus [Path of Building für PoE 2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2) ausgelesen, die Spieldaten darin gehören Grinding Gear Games.
+Der Rechenkern und die Spieldaten im Ordner `kern/` stammen aus [POE2 HTC](https://github.com/Dboire9/POE2_HTC) von Dboire9, Stand `aaad334` vom 22.12.2026. Geändert sind (23. und 24.12.2026): in `kern/packages/optimizer/src/` die Dateien `cost.ts`, `ladderState.ts`, `markovActions.ts`, `markovForgemark.ts`, `markovLattice.ts`, `markovLocate.ts`, `markovMethod.ts`, `markovProblem.ts`, `markovReplay.ts`, `markovSolve.ts`, `markovSymmetry.ts` und `markovUses.ts`, dazu `kern/packages/engine/src/types.ts`, `kern/src/lib/engine.ts` und `kern/src/lib/engineMap.ts`. Neu gerechnet werden Orb of Alchemy, Fracturing Orb, stärkere Chaos Orbs und die Omen of Greater Exaltation, Catalysing Exaltation und Erasure. Die Mindeststufe von Greater Orb of Transmutation und Augmentation ist 44, die Rechnung ist schneller, und Amulette mit Perfect Essence für Attribute finden einen Weg. Oberfläche, Tests, Besucherzählung und Fehlermeldedienst sind weggelassen. Die deutsche Oberfläche in `app/` ist neu, vom 22.12.2026, gebaut mit Claude Code. Die Preise kommen von poe.ninja über POE2 HTC. Grundwerte und Mindeststufen der Basen in `app/grundwerte.json` sind aus [Path of Building für PoE 2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2) ausgelesen, die Spieldaten darin gehören Grinding Gear Games.
 
 Alles steht unter der AGPL-3.0, siehe `LICENSE`.
 

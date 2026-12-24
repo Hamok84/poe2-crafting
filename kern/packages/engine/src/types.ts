@@ -230,8 +230,9 @@ export type StrengthCurrency = 'transmute' | 'augment' | 'regal' | 'exalt';
  *     let them land tiers they cannot.
  */
 export const CURRENCY_FLOOR: Record<StrengthCurrency, Record<CurrencyTier, number>> = {
-  transmute: { base: 0, greater: 55, perfect: 70 },
-  augment: { base: 0, greater: 55, perfect: 70 },
+  // LOKALE ÄNDERUNG gegenüber POE2 HTC (24.12.2026): 44 statt 55. Seit Patch 0.5.0 so, siehe daten/methoden.json.
+  transmute: { base: 0, greater: 44, perfect: 70 },
+  augment: { base: 0, greater: 44, perfect: 70 },
   regal: { base: 0, greater: 35, perfect: 50 },
   exalt: { base: 0, greater: 35, perfect: 50 },
 };

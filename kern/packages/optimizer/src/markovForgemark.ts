@@ -93,6 +93,7 @@ export interface ForgedClass {
 
 export function createForgemark(params: ForgemarkParams): {
   forgemarkActions: (s: McState) => ActionDef[];
+  fractureActions: (s: McState) => ActionDef[];
   classOf: (tag: ForgeTag) => ForgedClass;
 } {
   const { list, side, limits, twoMarks, grades, material, prices, policy, restart, ...rest } = params;
@@ -187,6 +188,33 @@ export function createForgemark(params: ForgemarkParams): {
     return acts;
   };
 
+  /**
+   * LOKALE ÄNDERUNG gegenüber POE2 HTC (24.12.2026): der Fracturing Orb. Er setzt einen zufälligen Mod fest, wenn mindestens
+   * vier dafür in Frage kommen. Ein Mod aus der Desecration zählt nicht mit und wird nicht festgesetzt. Jeder Mod gleich
+   * wahrscheinlich ist eine ANNAHME, der Item-Text sagt nur „random“. Trifft er einen gewünschten Mod unter seiner Stufe,
+   * gilt dieselbe Regel wie beim Forgemark: neu anfangen, oder der Schritt wird gar nicht angeboten.
+   */
+  const fractureActions = (s: McState): ActionDef[] => {
+    const action: McAction = { currency: 'fracturing' };
+    if (s.rarity !== 'rare' || s.forge !== undefined) return [];
+    if (!allowsAction(policy, action) || !stepIsPriced(prices, pricedStepOf(action))) return [];
+    const flaggedIdx = flaggedTarget(s.flagged);
+    const jp = s.jp - (s.flagged === FLAG_JUNK_PREFIX ? 1 : 0);
+    const js = s.js - (s.flagged === FLAG_JUNK_SUFFIX ? 1 : 0);
+    const da = list.flatMap((_, i) => (i !== flaggedIdx && has(s.present, i) ? [i] : []));
+    const imWeg = list.reduce((k, _, i) => (i !== flaggedIdx && has(s.blocked, i) ? k + 1 : k), 0);
+    const zahl = da.length + imWeg + jp + js;
+    if (zahl < MIN_MODS || (imWeg > 0 && !restart)) return [];
+    const dist: Dist = new Map();
+    const nach = (a: number, b: number, tag: ForgeTag, p: number): void =>
+      addTo(dist, forgedKey(encodeState(s.present, s.blocked, s.jp - a, s.js - b, s.flagged, 'rare'), tag), p);
+    for (const i of da) nach(0, 0, { fp: bit(i), fjp: 0, fjs: 0 }, 1 / zahl);
+    if (jp > 0) nach(1, 0, { fp: 0, fjp: 1, fjs: 0 }, jp / zahl);
+    if (js > 0) nach(0, 1, { fp: 0, fjp: 0, fjs: 1 }, js / zahl);
+    if (imWeg > 0) addTo(dist, BRICK_KEY, imWeg / zahl);
+    return [{ action, cost: actionCostOf(prices, action), dist }];
+  };
+
   const classes = new Map<string, ForgedClass>();
   const classOf = (tag: ForgeTag): ForgedClass => {
     const id = `${tag.fp}.${tag.fjp}.${tag.fjs}`;
@@ -206,5 +234,5 @@ export function createForgemark(params: ForgemarkParams): {
     return made;
   };
 
-  return { forgemarkActions, classOf };
+  return { forgemarkActions, fractureActions, classOf };
 }

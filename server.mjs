@@ -6,6 +6,7 @@ import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { dirname, extname, join, normalize, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
+import { ergaenzt, zusatzHolen } from './werkzeug/zusatzpreise.mjs';
 
 const ORT = import.meta.dirname;
 const DIST = join(ORT, 'dist');
@@ -13,6 +14,7 @@ const LAUF = process.env.LAUF_ORT ?? join(ORT, 'lauf');
 const PORT = Number(process.env.PORT ?? 8830);
 const QUELLE = 'https://raw.githubusercontent.com/Dboire9/POE2_HTC/HEAD/data/patches/1.0.0/prices.json';
 const STUNDE = 3_600_000;
+const ZUSATZ = join(LAUF, 'zusatzpreise.json');
 
 const ARTEN = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -24,6 +26,10 @@ const ARTEN = {
 
 let preise = await readFile(join(LAUF, 'preise.json'), 'utf8')
   .catch(() => readFile(join(ORT, 'kern/data/patches/1.0.0/prices.json'), 'utf8'));
+// Katalysatoren, Fracturing Orb, Fluxe und die übrigen Omen fehlen in der Liste von POE2 HTC. Sie kommen direkt von poe.ninja.
+let zusatz = JSON.parse(await readFile(ZUSATZ, 'utf8').catch(() => readFile(join(ORT, 'daten/zusatzpreise.json'), 'utf8')));
+let zusatzFehler = null;
+const preisliste = () => JSON.stringify(ergaenzt(JSON.parse(preise), zusatz));
 let preiseGeholt = null;
 let preiseFehler = null;
 
@@ -49,8 +55,21 @@ async function preiseHolen() {
     preiseFehler = String(e.message ?? e);
   }
 }
-void preiseHolen();
-setInterval(preiseHolen, STUNDE).unref();
+async function zusatzAuffrischen() {
+  try {
+    const neu = await zusatzHolen(JSON.parse(preise).league);
+    await mkdir(LAUF, { recursive: true });
+    await writeFile(ZUSATZ, JSON.stringify(neu));
+    zusatz = neu;
+    zusatzFehler = null;
+  } catch (e) {
+    zusatzFehler = String(e.message ?? e);
+    console.error(`Zusatzpreise nicht erneuert, es gelten die vom ${zusatz.asOf ?? 'letzten Mal'}: ${zusatzFehler}`);
+  }
+}
+const auffrischen = async () => { await preiseHolen(); await zusatzAuffrischen(); };
+void auffrischen();
+setInterval(auffrischen, STUNDE).unref();
 
 // ── Kopierte Items ───────────────────────────────────────────────────────────
 
@@ -179,7 +198,7 @@ createServer(async (req, res) => {
   }
   if (req.method !== 'GET') { res.writeHead(405).end(); return; }
   if (pfad === '/preise.json') {
-    res.writeHead(200, { 'content-type': ARTEN['.json'], 'cache-control': 'no-cache', 'content-encoding': 'gzip' }).end(gzipSync(preise));
+    res.writeHead(200, { 'content-type': ARTEN['.json'], 'cache-control': 'no-cache', 'content-encoding': 'gzip' }).end(gzipSync(preisliste()));
     return;
   }
   if (pfad === '/stand') {

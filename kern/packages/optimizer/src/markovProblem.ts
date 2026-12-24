@@ -411,7 +411,8 @@ export function resolveProblem(
    * nothing — not even a branch.
    */
   const classes = permutationClasses(
-    { data, pools, level, sameSide: siblings.sameSide, whittling: opts.whittling === true }, list, slots,
+    { data, pools, level, sameSide: siblings.sameSide, whittling: opts.whittling === true,
+      merkmale: Object.keys(prices.currency).some((k) => k.startsWith('katalysator:')) }, list, slots,
   );
   const encode = encoderFor(classes);
   /*
@@ -545,6 +546,9 @@ export function resolveProblem(
     // Not where positions are interchangeable: a mark names a position, and the canonical spelling of a
     // state may hold a different one than the real item (markovSymmetry.ts) — the replay could not follow.
     forgemarkGrades: encode === encodeState ? forgemarkGrades : [],
+    // LOKALE ÄNDERUNG (24.12.2026): der Fracturing Orb, unter denselben Bedingungen. Ein festes Item nimmt keinen.
+    fracturing: encode === encodeState && fracturedIds.size === 0
+      && prices.currency['fracturing'] !== undefined && !opts.policy?.excluded.has('fracturing'),
   };
 }
 

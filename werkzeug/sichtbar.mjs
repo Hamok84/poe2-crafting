@@ -9,7 +9,20 @@ import { join } from 'node:path';
 
 const ORT = join(import.meta.dirname, '..');
 const EICHEN = process.argv.includes('--eichen');
-const PORT = EICHEN ? 8842 : 8841;
+/** Drei Teile mit eigenem Server und Browser laufen nebeneinander: das Auswahlfenster, breit und schmal. */
+const TEIL = EICHEN ? 1 : Number(process.argv[process.argv.indexOf('--teil') + 1]) || 0;
+if (!TEIL) {
+  const laeufe = await Promise.all([1, 2, 3].map((n) => new Promise((ende) => {
+    const k = spawn(process.execPath, [import.meta.filename, '--teil', String(n)], { windowsHide: true });
+    let aus = '';
+    for (const x of [k.stdout, k.stderr]) x.setEncoding('utf8').on('data', (d) => { aus += d; });
+    k.on('exit', (code) => { console.log(`── Teil ${n}, ${(performance.now() / 1000).toFixed(0)} s\n${aus.trimEnd()}`); ende({ code, gut: aus.match(/^ok /gm)?.length ?? 0 }); });
+  })));
+  const kaputt = laeufe.filter((x) => x.code !== 0).length;
+  console.log(kaputt ? `\n${kaputt} von 3 Teilen gescheitert.` : `\nAlle ${laeufe.reduce((n, x) => n + x.gut, 0)} Prüfungen bestanden.`);
+  process.exit(kaputt ? 1 : 0);
+}
+const PORT = (EICHEN ? 8845 : 8840) + TEIL;
 const LAUF = mkdtempSync(join(tmpdir(), 'crafting-sichtbar-'));
 const BILDER = process.env.BILDER;
 let schlecht = 0;
@@ -27,12 +40,14 @@ function js(code) {
 const HILFE = `
 const da=(e)=>{if(!e)return 'fehlt';const r=e.getBoundingClientRect();if(!r.width||!r.height)return 'ohne Größe';if(r.top<-1||r.left<-1||r.bottom>innerHeight+1||r.right>innerWidth+1)return 'aus dem Bild: '+[r.top,r.bottom].map(Math.round)+' bei Höhe '+innerHeight;const t=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return t&&(e.contains(t)||t.contains(e))?'':'verdeckt'};
 const knopf=(t)=>[...document.querySelectorAll('button')].find((b)=>b.textContent.includes(t)||b.ariaLabel?.includes(t));
-const bis=async(f)=>{for(let i=0;i<300;i++){const x=f();if(x)return x;await new Promise((r)=>setTimeout(r,100))}return null};
+const bis=async(f)=>{for(let i=0;i<240;i++){const x=f();if(x)return x;await new Promise((r)=>setTimeout(r,100))}return null};
 const pause=()=>new Promise((r)=>setTimeout(r,250));
 const gerechnet=async()=>{await new Promise((r)=>setTimeout(r,700));await bis(()=>document.querySelector('.ausgaenge')&&!document.querySelector('progress'));await pause()};
 const quer=()=>document.documentElement.scrollWidth-innerWidth;
 `;
 const seite = (code) => js(`${HILFE}${code}`);
+const RUHE = "document.querySelector('.ausgaenge')&&!document.querySelector('progress')";
+const lange = (bedingung) => { for (let i = 0; i < 5; i++) if (seite(`return !!await bis(()=>${bedingung})`) === true) return true; return false; };
 const bild = (name) => { if (BILDER) ab('screenshot', join(BILDER, `${String(++nr).padStart(2, '0')}-${name}.png`)); };
 
 const server = spawn(process.execPath, [join(ORT, 'server.mjs')], { env: { ...process.env, PORT: String(PORT), LAUF_ORT: LAUF, OHNE_ABLAGE: '1', BROWSER_OEFFNEN: '', POB_ORT: LAUF }, stdio: 'ignore', windowsHide: true });
@@ -43,7 +58,7 @@ try {
   execFileSync('agent-browser', ['--session', SITZUNG, 'open', `http://127.0.0.1:${PORT}/`], { shell: true, windowsHide: true, stdio: 'ignore', timeout: 60_000 });
 
   // ── Das Auswahlfenster in jeder Größe, in der jemand spielt oder nebenher schaut ──
-  for (const [b, h] of [[1920, 1080], [1366, 768], [1280, 600], [900, 480], [390, 844], [360, 560]]) {
+  if (TEIL === 1) for (const [b, h] of [[1920, 1080], [1366, 768], [1280, 600], [900, 480], [390, 844], [360, 560]]) {
     ab('set', 'viewport', String(b), String(h));
     const r = seite(`
       localStorage.clear();localStorage.setItem('poe2-crafting.v1',JSON.stringify({text:${JSON.stringify(RING)},ziele:[]}));
@@ -67,7 +82,38 @@ try {
     pruefe(`Auswahl ganz im Bild bei ${b} mal ${h}`, r === 'ok' && !fehler && typeof e === 'object', fehler);
   }
 
-  if (!EICHEN) for (const [b, h] of [[1366, 768], [390, 844]]) {
+  if (TEIL === 1 && !EICHEN) for (const [b, h] of [[1366, 768], [390, 844]]) {
+    const wo = `${b} breit`;
+    ab('set', 'viewport', String(b), String(h));
+    // Die Methodenliste kommt aus der Datenbank, jede Zeile mit Quelle, gerechnete mit Preis.
+    const liste = seite(`
+      const d=[...document.querySelectorAll('details')].find((x)=>x.textContent.includes('Welche Methoden'));d.querySelector('summary').click();await pause();
+      const ul=[...d.querySelectorAll('.methoden')];const zeilen=(u)=>[...u.querySelectorAll('li')];
+      const link=d.querySelector('.methoden a');link.scrollIntoView({block:'center'});await pause();
+      return {gerechnet:zeilen(ul[0]).length,offen:zeilen(ul[1]).length,ohnePreis:zeilen(ul[0]).filter((x)=>!/Exalted|Divine/.test(x.querySelector('em').textContent)).length,ohneQuelle:[...ul[0].children,...ul[1].children].filter((x)=>!x.querySelector('a[href^="https://"]')).length,sicht:da(link),hoch:link.getBoundingClientRect().height,quer:quer()}`);
+    bild(`methoden-${b}`);
+    pruefe(`Methodenliste mit Preis und Quelle (${wo})`, liste.gerechnet >= 14 && liste.offen >= 5 && liste.ohnePreis === 0 && liste.ohneQuelle === 0 && liste.sicht === '' && liste.hoch >= 40 && liste.quer <= 1, JSON.stringify(liste));
+
+    // Flux: Angebot, hin und zurück, und die Preisliste nennt ihn.
+    const laden = (text, ziele) => { seite(`localStorage.clear();localStorage.setItem('poe2-crafting.v1',JSON.stringify({text:${JSON.stringify(text)},ziele:${JSON.stringify(ziele)},gewuenscht:true}));return 'ok'`); ab('reload'); };
+    const zielCold = [{ modId: 'Rings/ColdResistance', tier: 1 }];
+    laden(RING, zielCold);
+    lange("knopf('Diesen Weg nehmen')");
+    const flux = seite(`
+      const k=knopf('Diesen Weg nehmen');k?.scrollIntoView({block:'center'});await pause();const sicht=da(k);
+      const zahl=()=>[...document.querySelectorAll('.zahlen dd')].at(-1)?.textContent;const vor=zahl();k?.click();await pause();const mit=zahl();
+      const posten=await bis(()=>{const x=document.querySelector('.einkauf');return x?.textContent.includes('Chilling Flux')&&x.querySelector('h2').textContent});
+      const z=knopf('Doch ohne');z?.scrollIntoView({block:'center'});await pause();const sicht2=da(z);z?.click();await pause();
+      return {sicht,vor,mit,posten,sicht2,nach:zahl(),wieder:!!knopf('Diesen Weg nehmen'),quer:quer()}`);
+    bild(`flux-${b}`);
+    pruefe(`Flux-Weg nehmen und zurück (${wo})`, flux.sicht === '' && flux.sicht2 === '' && flux.vor !== flux.mit && flux.nach === flux.vor && !!flux.posten && flux.wieder && flux.quer <= 1, JSON.stringify(flux));
+    laden('Item Class: Rings\nRarity: Rare\nStorm Loop\nGold Ring\n--------\nItem Level: 82\n--------\n+43% to Fire Resistance', zielCold);
+    const nurNoch = seite("const x=await bis(()=>document.querySelector('.fluxwahl'));return x?.textContent??''");
+    pruefe(`Falsche Resistenz schon drauf: nur noch der Flux (${wo})`, /Es fehlt nur noch Chilling Flux/.test(nurNoch), nurNoch);
+    seite("localStorage.clear();return 'ok'");
+  }
+
+  if (TEIL > 1) for (const [b, h] of TEIL === 2 ? [[1366, 768]] : [[390, 844]]) {
     const wo = `${b} breit`;
     ab('set', 'viewport', String(b), String(h));
     // Der übliche Weg: Fragebogen, zwei Mods schon drauf, zwei Wünsche, dann rechnen lassen.
@@ -104,6 +150,7 @@ try {
     pruefe(`Alle Schritte stehen offen da, Knöpfe im Bild (${wo})`, weg.aufgeklappt && weg.schritte > 1 && weg.zurueck === '' && weg.reset === '' && weg.quer <= 1);
 
     // Zwei Wege zur Wahl: beide mit Preis, und der gewählte ändert den Plan.
+    lange("(()=>{const x=[...document.querySelectorAll('.wegwahl em')];return x.length===2&&x.every((e)=>/rund/.test(e.textContent))})()");
     const zwei = seite(`
       const w=await bis(()=>{const x=[...document.querySelectorAll('.wegwahl em')];return x.length===2&&x.every((e)=>/rund/.test(e.textContent))&&x});
       const zahl=()=>[...document.querySelectorAll('.zahlen dd')].at(-1)?.textContent;
@@ -121,7 +168,8 @@ try {
       return {knoepfe:k.length,sicht,an:document.querySelector('.freiwahl [aria-pressed=true]')?.textContent,text:document.querySelectorAll('.wegwahl small')[1].textContent,preis:document.querySelectorAll('.wegwahl em')[1].textContent,quer:quer()}`);
     bild(`frei-${b}`);
     pruefe(`Nur Präfixe frei halten (${wo})`, halb.knoepfe === 3 && halb.sicht.every((x) => x === '') && halb.an === 'Nur Präfixe' && /1 Präfix/.test(halb.text) && /rund/.test(halb.preis) && halb.quer <= 1, JSON.stringify(halb));
-    seite("document.querySelectorAll('.wegwahl button')[0].click();await gerechnet();return 'ok'");
+    seite("document.querySelectorAll('.wegwahl button')[0].click();await pause();await pause();return 'ok'");
+    lange(RUHE);
 
     const um = seite(`
       const k=[...document.querySelectorAll('.karte .drauf[aria-pressed=true]')].find((x)=>x.ariaLabel.includes('Strength'));k.click();await pause();
@@ -146,7 +194,8 @@ try {
     pruefe(`Zurück, Zurücksetzen und Rückgängig (${wo})`, zurueck.mods === 4 && zurueck.leer && zurueck.sicht === '' && zurueck.wieder === 4, JSON.stringify(zurueck));
 
     // Speichern, leeren und an derselben Stelle weitermachen.
-    seite("knopf('rückgängig').click();await gerechnet();return 'ok'");
+    seite("knopf('rückgängig').click();await pause();await pause();return 'ok'");
+    lange(RUHE);
     const merken = seite(`
       const titel=()=>document.querySelector('.schritt h1')?.textContent;
       knopf('Craft speichern').click();await pause();const an=!!document.querySelector('.gesichert');
@@ -169,6 +218,7 @@ try {
     ab('reload');
     const nachher = seite("await bis(()=>document.querySelector('h1'));await pause();await pause();return {leer:!document.querySelector('.karte')}");
     pruefe(`Nach dem Neuladen bleibt es leer (${wo})`, nachher.leer === true);
+
   }
 } finally {
   try { ab('close'); } catch { /* war nicht offen */ }
