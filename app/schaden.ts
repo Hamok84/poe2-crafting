@@ -56,6 +56,8 @@ const NEU_LEVEL = 82;
  * Jeder Mod, der auf ein Teil noch passt: auf einen freien Platz, sonst im Tausch gegen jeden losen Mod derselben Seite.
  * Dazu jeder Mod allein auf der leeren Basis (`neu`), daraus stellt `neueItems` die besten Paare und Dreier zusammen.
  */
+const GEFERTIGT = new Set<string>(['essence', 'perfect', 'alloy']);
+
 export function ideen(eng: Engine, c: Charakter, nur?: string): { ideen: Idee[]; ausgelassen: string[] } {
   const aus: Idee[] = [];
   const ausgelassen: string[] = [];
@@ -89,6 +91,9 @@ export function ideen(eng: Engine, c: Charakter, nur?: string): { ideen: Idee[];
       // Ein Item trägt höchstens einen Desecrated-Mod.
       const dunkel = mod.source === 'desecrated' ? item.mods.find((m) => m.desecrated) : undefined;
       if (dunkel) { if (!dunkel.fest && dunkel.seite === mod.type) idee(dunkel); continue; }
+      // Ebenso höchstens einen Mod aus Essence, Perfect Essence oder Alloy.
+      const gefertigt = GEFERTIGT.has(mod.source) ? item.mods.find((m) => GEFERTIGT.has(alle.find((x) => x.id === m.modId)?.source ?? '')) : undefined;
+      if (gefertigt) { if (!gefertigt.fest && gefertigt.seite === mod.type) idee(gefertigt); continue; }
       const seite = item.mods.filter((m) => m.seite === mod.type);
       if (seite.length < 3) idee(); else for (const m of seite) if (!m.fest) idee(m);
     }

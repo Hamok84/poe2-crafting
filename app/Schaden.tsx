@@ -8,7 +8,7 @@ import type { Antwort as Gerechnet } from './rechner.worker.ts';
 import { auswahl, gewinne, ideen, kostenAuftrag, neueItems, rang, verluste, versuche, zeilen, zieleFuer, type Antwort, type Bewertet, type Idee, type Messwert, type Preis, type Schritt, type Versuch } from './schaden.ts';
 import type { Ziel } from './logik.ts';
 
-interface Stand { readonly art: 'pob' | 'kosten' | 'fertig' | 'fehler'; readonly antwort?: Antwort; readonly schritte: readonly Bewertet[]; readonly offen: number; readonly ausgelassen: readonly string[]; readonly text?: string }
+interface Stand { readonly art: 'pob' | 'kosten' | 'fertig' | 'fehler'; readonly antwort?: Antwort; readonly schritte: readonly Bewertet[]; readonly offen: number; readonly ausgelassen: readonly string[]; readonly text?: string; /** So viele Schritte brächten mehr, haben aber keinen Weg. */ readonly ohneWeg?: number }
 /** Was Path of Building zu einem Teil oder zur ganzen Ausrüstung gerechnet hat. Schaden und Überleben kommen aus demselben Lauf. */
 interface Gemessen { readonly alle: readonly Idee[]; readonly a: Antwort; readonly neue: readonly Idee[]; readonly b: Antwort; readonly ausgelassen: readonly string[] }
 
@@ -93,11 +93,12 @@ export function Schaden({ eng, c, slot, kurse, handel, liga, waehlen }: { eng: E
       const liste = auswahl([...gewinne(g.alle.filter((i) => !i.neu), a, m), ...gewinne(g.neue, g.b, m)]);
       let schritte: Bewertet[] = [];
       let offen = liste.length;
+      let ohneWeg = 0;
       zeigen({ art: offen ? 'kosten' : 'fertig', antwort: a, schritte, offen, ausgelassen });
       preiseHolen(eng, liste, (x, preis) => {
         offen--;
-        if (preis) schritte = rang([...schritte, { ...x, preis }]);
-        zeigen({ art: offen ? 'kosten' : 'fertig', antwort: a, schritte, offen, ausgelassen });
+        if (preis) schritte = rang([...schritte, { ...x, preis }]); else ohneWeg++;
+        zeigen({ art: offen ? 'kosten' : 'fertig', antwort: a, schritte, offen, ausgelassen, ohneWeg });
       }, h.signal);
     } catch (e) {
       zeigen({ art: 'fehler', schritte: [], offen: 0, ausgelassen: [], text: (e as Error).message });
@@ -161,7 +162,7 @@ export function Schaden({ eng, c, slot, kurse, handel, liga, waehlen }: { eng: E
       {!stand && !slot && <button className="haupt" onClick={() => void los(messwert, skill)}>Verbesserung finden</button>}
       {laeuft && <p className="rechnet" role="status">{stand!.art === 'pob' ? `Path of Building probiert alle Mods durch, rund ${slot ? 10 : 15} Sekunden …` : `Rechnet die Kosten, noch ${stand!.offen} …`}</p>}
       {stand?.art === 'fehler' && <><p className="warnung" role="alert">{stand.text}</p><button className="klein" onClick={() => void los(messwert, skill)}>Noch einmal versuchen</button></>}
-      {stand?.art === 'fertig' && vorn.length === 0 && <p>{messwert === 'schaden' && !a?.gruppen.length ? 'Path of Building findet in diesem Build keinen Skill, der Schaden macht.' : hinten.length > 0 ? `Einen günstigen Weg zu mehr ${wort} gibt es hier nicht.` : `Kein einzelner Schritt bringt hier spürbar mehr ${wort}.`}</p>}
+      {stand?.art === 'fertig' && vorn.length === 0 && <p>{messwert === 'schaden' && !a?.gruppen.length ? 'Path of Building findet in diesem Build keinen Skill, der Schaden macht.' : hinten.length > 0 ? `Einen günstigen Weg zu mehr ${wort} gibt es hier nicht.` : stand.ohneWeg ? `Bessere Mods gäbe es, aber keinen sicheren Weg dorthin. Was drauf ist, könnte dabei verloren gehen.` : `Kein einzelner Schritt bringt hier spürbar mehr ${wort}.`}</p>}
       {mehrDps && <a className="neben" href={mehrDps} target="_blank" rel="noreferrer">Waffe mit mehr DPS im Handel suchen</a>}
       {vorn.length > 0 && <ul className="teile">{vorn.map((s, i) => karte(s, i === 0))}</ul>}
       {hinten.length > 0 && <details key={messwert}><summary>Weitere Schritte ({hinten.length})</summary><ul className="teile">{hinten.map((s) => karte(s, false))}</ul></details>}
